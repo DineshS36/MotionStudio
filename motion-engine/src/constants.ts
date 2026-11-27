@@ -26,7 +26,7 @@ export const ACCENT_THEMES = {
     claudePrimary: COLOR_CLAUDE,
     claudeSecondary: COLOR_CLAUDE_LIGHT,
     winnerAccent: COLOR_WINNER_GOLD,
-    wipeEdge: "#FFD166",
+    wipeEdge: "#38BDF8",
     gridLine: "rgba(255, 255, 255, 0.038)",
   },
   "cyber-cyan": {

@@ -96,13 +96,13 @@ export const BackgroundGrid: React.FC = () => {
         }}
       />
 
-      {/* Depth-Reactive Perspective Grid Plane (depth = -0.6) */}
+      {/* Depth-Reactive Perspective Grid Plane (depth = -0.6, overscanned for tilt safety) */}
       <div
         style={{
           position: "absolute",
-          inset: -140,
+          inset: "-22%",
           perspective: 900,
-          transform: `translate3d(${(-perspectiveShiftX * 0.6).toFixed(1)}px, ${(-perspectiveShiftY * 0.6).toFixed(1)}px, 0px)`,
+          transform: `translate3d(${(-perspectiveShiftX * 0.6).toFixed(1)}px, ${(-perspectiveShiftY * 0.6).toFixed(1)}px, 0px) scale(1.12)`,
         }}
       >
         <div

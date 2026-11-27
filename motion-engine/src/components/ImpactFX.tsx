@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import { Easing, interpolate, useCurrentFrame } from "remotion";
 import { COLOR_WINNER_GOLD } from "../constants";
 
@@ -42,7 +42,7 @@ export const useImpactShake = (
 
 /**
  * Reusable beat-frame micro-FX:
- * - 4-6 frame deterministic chromatic edge split on wrapped content
+ * - 4-6 frame gated SVG <feColorMatrix> + <feOffset> RGB chromatic edge split (zero DOM cloning)
  * - Crisp expanding SVG shockwave ring
  */
 export const ImpactFX: React.FC<ImpactFXProps> = ({
@@ -58,6 +58,7 @@ export const ImpactFX: React.FC<ImpactFXProps> = ({
   style,
 }) => {
   const frame = useCurrentFrame();
+  const filterId = `rgb-${useId().replace(/:/g, "")}`;
   const dt = frame - triggerFrame;
 
   // 4-6 frame chromatic split & micro-shake
@@ -71,6 +72,8 @@ export const ImpactFX: React.FC<ImpactFXProps> = ({
 
   const shakeX = isImpacting ? Math.sin(dt * 2.8) * 3.2 * flashProgress : 0;
   const shakeY = isImpacting ? Math.cos(dt * 3.4) * 2.2 * flashProgress : 0;
+  const splitPx = showChromaticFlash && isImpacting ? 2.4 * flashProgress : 0;
+  const applyChromaticFilter = splitPx > 0.2 && Boolean(children);
 
   // Expanding SVG shockwave ring (16-frame crisp bloom)
   const ringDuration = duration + 12;
@@ -94,39 +97,62 @@ export const ImpactFX: React.FC<ImpactFXProps> = ({
         transform: isImpacting
           ? `translate3d(${shakeX.toFixed(2)}px, ${shakeY.toFixed(2)}px, 0px)`
           : undefined,
+        filter: applyChromaticFilter ? `url(#${filterId})` : undefined,
         ...style,
       }}
     >
-      {/* Subtle 2px RGB chromatic edge split echoes during 4-6 frame impulse */}
-      {showChromaticFlash && isImpacting && children && (
-        <>
-          <div
-            aria-hidden
-            style={{
-              position: "absolute",
-              inset: 0,
-              transform: `translate3d(${(-2.2 * flashProgress).toFixed(2)}px, 0px, 0px)`,
-              opacity: 0.35 * flashProgress,
-              filter: "drop-shadow(2px 0 0 rgba(79, 139, 255, 0.85))",
-              pointerEvents: "none",
-            }}
-          >
-            {children}
-          </div>
-          <div
-            aria-hidden
-            style={{
-              position: "absolute",
-              inset: 0,
-              transform: `translate3d(${(2.2 * flashProgress).toFixed(2)}px, 0px, 0px)`,
-              opacity: 0.35 * flashProgress,
-              filter: "drop-shadow(-2px 0 0 rgba(217, 119, 87, 0.85))",
-              pointerEvents: "none",
-            }}
-          >
-            {children}
-          </div>
-        </>
+      {/* Single-DOM gated SVG RGB channel split filter (active only during 4-6 frame beat) */}
+      {applyChromaticFilter && (
+        <svg
+          width="0"
+          height="0"
+          style={{ position: "absolute", pointerEvents: "none" }}
+        >
+          <defs>
+            <filter
+              id={filterId}
+              x="-5%"
+              y="-5%"
+              width="110%"
+              height="110%"
+            >
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.85 0"
+                result="redChannel"
+              />
+              <feOffset
+                in="redChannel"
+                dx={(-splitPx).toFixed(2)}
+                dy="0"
+                result="redShift"
+              />
+              <feColorMatrix
+                in="SourceGraphic"
+                type="matrix"
+                values="0 0 0 0 0  0 0.75 0 0 0  0 0 1 0 0  0 0 0 0.85 0"
+                result="cyanChannel"
+              />
+              <feOffset
+                in="cyanChannel"
+                dx={splitPx.toFixed(2)}
+                dy="0"
+                result="cyanShift"
+              />
+              <feBlend
+                in="redShift"
+                in2="cyanShift"
+                mode="screen"
+                result="rgbFringe"
+              />
+              <feMerge>
+                <feMergeNode in="rgbFringe" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+        </svg>
       )}
 
       {children}
