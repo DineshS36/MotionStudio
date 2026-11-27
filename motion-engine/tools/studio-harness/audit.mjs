@@ -91,32 +91,78 @@ export function runAudit() {
     }
   }
 
-  // 4. Project TOTAL_FRAMES arithmetic gate
+  // 4. Project TOTAL_FRAMES arithmetic gate (TSX projects + Storyboard IR JSONs)
   const projectsDir = path.join(SRC_ROOT, "projects");
   if (fs.existsSync(projectsDir)) {
     for (const proj of fs.readdirSync(projectsDir, { withFileTypes: true })) {
       if (!proj.isDirectory()) continue;
-      const constFile = path.join(projectsDir, proj.name, "constants.ts");
-      if (!fs.existsSync(constFile)) continue;
-      const src = fs.readFileSync(constFile, "utf8");
-      const scenes = parseNumericObject(src, "SCENE_DURATIONS");
-      const transitions = parseNumericObject(src, "SCENE_TRANSITION_DURATIONS");
-      if (scenes && transitions) {
-        const sceneSum = Object.values(scenes).reduce((a, b) => a + b, 0);
-        const transSum = Object.values(transitions).reduce((a, b) => a + b, 0);
-        const expectedTotal = sceneSum - transSum;
-        checks.push({
-          project: proj.name,
-          sceneCount: Object.keys(scenes).length,
-          transitionCount: Object.keys(transitions).length,
-          sceneSum,
-          transitionSum: transSum,
-          expectedTotalFrames: expectedTotal,
-        });
-        if (Object.keys(transitions).length !== Object.keys(scenes).length - 1) {
-          warnings.push(
-            `projects/${proj.name}/constants.ts: transition count (${Object.keys(transitions).length}) != scene count - 1`
-          );
+      const projDir = path.join(projectsDir, proj.name);
+      const constFile = path.join(projDir, "constants.ts");
+      if (fs.existsSync(constFile)) {
+        const src = fs.readFileSync(constFile, "utf8");
+        const scenes = parseNumericObject(src, "SCENE_DURATIONS");
+        const transitions = parseNumericObject(src, "SCENE_TRANSITION_DURATIONS");
+        if (scenes && transitions) {
+          const sceneSum = Object.values(scenes).reduce((a, b) => a + b, 0);
+          const transSum = Object.values(transitions).reduce((a, b) => a + b, 0);
+          const expectedTotal = sceneSum - transSum;
+          checks.push({
+            project: proj.name,
+            kind: "tsx",
+            sceneCount: Object.keys(scenes).length,
+            transitionCount: Object.keys(transitions).length,
+            sceneSum,
+            transitionSum: transSum,
+            expectedTotalFrames: expectedTotal,
+          });
+          if (Object.keys(transitions).length !== Object.keys(scenes).length - 1) {
+            warnings.push(
+              `projects/${proj.name}/constants.ts: transition count (${Object.keys(transitions).length}) != scene count - 1`
+            );
+          }
+        }
+      }
+
+      const storyboardFile = path.join(projDir, "storyboard.json");
+      if (fs.existsSync(storyboardFile)) {
+        try {
+          const sb = JSON.parse(fs.readFileSync(storyboardFile, "utf8"));
+          const sbScenes = Array.isArray(sb.scenes) ? sb.scenes : [];
+          if (sbScenes.length === 0) {
+            errors.push(`projects/${proj.name}/storyboard.json: scenes array must not be empty`);
+          } else {
+            let sceneSum = 0;
+            let transSum = 0;
+            let transCount = 0;
+            sbScenes.forEach((sc, idx) => {
+              if (!Number.isInteger(sc.durationInFrames) || sc.durationInFrames < 30) {
+                errors.push(
+                  `projects/${proj.name}/storyboard.json: scene '${sc.id}' durationInFrames must be >= 30`
+                );
+              }
+              sceneSum += Number(sc.durationInFrames || 0);
+              if (
+                idx < sbScenes.length - 1 &&
+                sc.transitionOut &&
+                sc.transitionOut.type !== "none" &&
+                sc.transitionOut.durationInFrames > 0
+              ) {
+                transSum += Number(sc.transitionOut.durationInFrames);
+                transCount += 1;
+              }
+            });
+            checks.push({
+              project: sb.id || proj.name,
+              kind: "storyboard-ir",
+              sceneCount: sbScenes.length,
+              transitionCount: transCount,
+              sceneSum,
+              transitionSum: transSum,
+              expectedTotalFrames: sceneSum - transSum,
+            });
+          }
+        } catch (err) {
+          errors.push(`projects/${proj.name}/storyboard.json: invalid JSON (${String(err)})`);
         }
       }
     }

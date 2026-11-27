@@ -155,6 +155,28 @@ function synthWipeShimmer() {
   return samples;
 }
 
+/**
+ * Applies a clean 4ms fade-in and fade-out envelope (plus DC-offset removal)
+ * so PCM WAV triggers never click on frame boundaries.
+ */
+function applyCleanEnvelope(samples, fadeMs = 4) {
+  const fadeSamples = Math.max(1, Math.floor((fadeMs / 1000) * SAMPLE_RATE));
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i];
+  const mean = sum / Math.max(1, samples.length);
+
+  for (let i = 0; i < samples.length; i++) {
+    let val = samples[i] - mean;
+    if (i < fadeSamples) {
+      val *= i / fadeSamples;
+    } else if (i >= samples.length - fadeSamples) {
+      val *= (samples.length - 1 - i) / fadeSamples;
+    }
+    samples[i] = val;
+  }
+  return samples;
+}
+
 function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -166,7 +188,7 @@ function main() {
   ];
 
   for (const asset of assets) {
-    const samples = asset.synth();
+    const samples = applyCleanEnvelope(asset.synth(), 4);
     const wav = encodeWavMono16(samples);
     const outPath = path.join(OUT_DIR, asset.name);
     fs.writeFileSync(outPath, wav);

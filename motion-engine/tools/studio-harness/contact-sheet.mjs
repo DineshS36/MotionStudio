@@ -1,43 +1,79 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { bundle } from "@remotion/bundler";
+import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 
-export function resolveFfmpegPath() {
-  try {
-    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-    return "ffmpeg";
-  } catch {
-    // Fallback to Remotion compositor bundle
-  }
+const STRATEGIC_FRAMES = {
+  GeminiCarbonVsClaudeOpus: [25, 139, 200, 333, 385, 711, 1033, 1520, 1791],
+};
 
-  const candidates = [
+function findWinGetFfmpeg() {
+  if (process.platform !== "win32") return null;
+  const localAppData = process.env.LOCALAPPDATA;
+  if (!localAppData) return null;
+  const pkgRoot = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+  if (!fs.existsSync(pkgRoot)) return null;
+  for (const dir of fs.readdirSync(pkgRoot)) {
+    if (!dir.toLowerCase().includes("ffmpeg")) continue;
+    const base = path.join(pkgRoot, dir);
+    for (const sub of fs.readdirSync(base)) {
+      const exe = path.join(base, sub, "bin", "ffmpeg.exe");
+      if (fs.existsSync(exe)) return exe;
+    }
+  }
+  return null;
+}
+
+export function resolveFfmpegPath({ requireTile = true } = {}) {
+  const candidates = ["ffmpeg"];
+  const wingetFfmpeg = findWinGetFfmpeg();
+  if (wingetFfmpeg) candidates.push(wingetFfmpeg);
+
+  const compositorPkgs = [
     "@remotion/compositor-win32-x64-msvc",
     "@remotion/compositor-darwin-arm64",
     "@remotion/compositor-darwin-x64",
     "@remotion/compositor-linux-x64-gnu",
     "@remotion/compositor-linux-arm64-gnu",
   ];
-
-  for (const pkg of candidates) {
+  for (const pkg of compositorPkgs) {
     try {
       const mod = require(pkg);
-      if (mod && mod.dir) {
+      if (mod?.dir) {
         const exe = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
         const full = path.join(mod.dir, exe);
-        if (fs.existsSync(full)) return full;
+        if (fs.existsSync(full)) candidates.push(full);
       }
     } catch {
-      // Try next
+      // Ignore missing platform pkg
     }
   }
 
-  throw new Error("FFmpeg binary not found on PATH or in @remotion/compositor-*.");
+  for (const bin of candidates) {
+    try {
+      const filtersOut = execFileSync(bin, ["-hide_banner", "-filters"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (!requireTile || /\btile\b/.test(filtersOut)) {
+        return { bin, hasDrawtext: /\bdrawtext\b/.test(filtersOut) };
+      }
+    } catch {
+      // Try next binary
+    }
+  }
+
+  throw new Error(
+    "No FFmpeg binary with `tile` filter support found on PATH, WinGet, or @remotion/compositor-*."
+  );
 }
 
 export function generateContactSheet({
@@ -56,12 +92,12 @@ export function generateContactSheet({
     ? path.resolve(ENGINE_ROOT, outputPng)
     : path.join(parsed.dir, `${parsed.name}-contact-3x3.png`);
 
-  const ffmpegBin = resolveFfmpegPath();
+  const { bin } = resolveFfmpegPath({ requireTile: true });
   const filterGraph = `select=not(mod(n\\,${step})),scale=${tileWidth}:-1,tile=3x3:padding=8:margin=8:color=0x0B0D12`;
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   execFileSync(
-    ffmpegBin,
+    bin,
     [
       "-y",
       "-i",
@@ -80,60 +116,133 @@ export function generateContactSheet({
   return outputPath;
 }
 
-export function renderSliceAndContactSheet({
+export async function renderKeyframesContactSheet({
   compositionId = "GeminiCarbonVsClaudeOpus",
-  frames,
   outputPng,
-  step = 8,
-  scale = 0.75,
-  concurrency = 3,
-}) {
-  const tmpMp4 = path.join(ENGINE_ROOT, "out", `_tmp-${frames.replace(/[^0-9-]/g, "")}.mp4`);
-  const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-  fs.mkdirSync(path.dirname(tmpMp4), { recursive: true });
-
-  execFileSync(
-    npxCmd,
-    [
-      "remotion",
-      "render",
-      compositionId,
-      tmpMp4,
-      `--frames=${frames}`,
-      `--scale=${scale}`,
-      `--concurrency=${concurrency}`,
-    ],
-    { cwd: ENGINE_ROOT, stdio: "inherit", shell: process.platform === "win32" }
+  scale = 0.5,
+  tileWidth = 640,
+} = {}) {
+  const entryPoint = path.join(ENGINE_ROOT, "src", "index.ts");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "motion-cs-"));
+  const outPath = path.resolve(
+    ENGINE_ROOT,
+    outputPng ?? path.join("out", `contact-sheet-${compositionId}.png`)
   );
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
 
-  const outSheet = generateContactSheet({
-    inputVideo: tmpMp4,
-    outputPng:
-      outputPng ?? path.join("out", `contact-${frames.replace(/[^0-9-]/g, "")}.png`),
-    step,
+  const serveUrl = await bundle({
+    entryPoint,
+    rspack: true,
+    onProgress: () => {},
   });
+  const browser = await openBrowser("chrome");
 
-  fs.rmSync(tmpMp4, { force: true });
-  return outSheet;
+  try {
+    const composition = await selectComposition({
+      serveUrl,
+      id: compositionId,
+      puppeteerInstance: browser,
+    });
+
+    const frames =
+      STRATEGIC_FRAMES[compositionId] ??
+      Array.from({ length: 9 }).map((_, i) =>
+        Math.min(
+          composition.durationInFrames - 1,
+          Math.round((i / 8) * Math.max(1, composition.durationInFrames - 1))
+        )
+      );
+
+    const { bin, hasDrawtext } = resolveFfmpegPath({ requireTile: true });
+    const winFont =
+      process.platform === "win32" &&
+      fs.existsSync("C:/Windows/Fonts/consola.ttf")
+        ? "C\\\\:/Windows/Fonts/consola.ttf"
+        : null;
+
+    for (let i = 0; i < frames.length; i++) {
+      const frameNum = frames[i];
+      const rawPng = path.join(tmpDir, `raw-${i}.png`);
+      const tilePng = path.join(tmpDir, `tile-${i}.png`);
+
+      await renderStill({
+        composition,
+        serveUrl,
+        frame: frameNum,
+        output: rawPng,
+        puppeteerInstance: browser,
+        scale,
+        overwrite: true,
+      });
+
+      let labeled = false;
+      if (hasDrawtext) {
+        try {
+          const fontArg = winFont ? `:fontfile='${winFont}'` : "";
+          execFileSync(
+            bin,
+            [
+              "-y",
+              "-i",
+              rawPng,
+              "-vf",
+              `scale=${tileWidth}:-1,drawtext=text='FR ${frameNum}'${fontArg}:x=14:y=14:fontsize=20:fontcolor=0xF2F2F2:box=1:boxcolor=0x0B0D12@0.8:boxborderw=6`,
+              "-frames:v",
+              "1",
+              "-update",
+              "1",
+              tilePng,
+            ],
+            { stdio: "pipe" }
+          );
+          labeled = true;
+        } catch {
+          labeled = false;
+        }
+      }
+      if (!labeled) {
+        fs.copyFileSync(rawPng, tilePng);
+      }
+    }
+
+    execFileSync(
+      bin,
+      [
+        "-y",
+        "-framerate",
+        "1",
+        "-i",
+        path.join(tmpDir, "tile-%d.png"),
+        "-vf",
+        `scale=${tileWidth}:-1,tile=3x3:padding=8:margin=8:color=0x0B0D12`,
+        "-frames:v",
+        "1",
+        "-update",
+        "1",
+        outPath,
+      ],
+      { stdio: "pipe" }
+    );
+
+    return { outPath, frames, compositionId };
+  } finally {
+    await browser.close({ silent: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(serveUrl, { recursive: true, force: true });
+  }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   const args = process.argv.slice(2);
-  if (args.includes("--render")) {
-    const getFlag = (name, def) => {
-      const found = args.find((a) => a.startsWith(`--${name}=`));
-      return found ? found.split("=")[1] : def;
-    };
-    const out = renderSliceAndContactSheet({
-      compositionId: getFlag("composition", "GeminiCarbonVsClaudeOpus"),
-      frames: getFlag("frames", "320-410"),
-      outputPng: getFlag("out", undefined),
-      step: Number(getFlag("step", "10")),
-      scale: Number(getFlag("scale", "0.75")),
-      concurrency: Number(getFlag("concurrency", "3")),
-    });
-    console.log(`Generated 3x3 contact sheet: ${out}`);
-  } else if (args.length >= 1) {
+  const getFlag = (name, def) => {
+    const found = args.find((a) => a.startsWith(`--${name}=`));
+    return found ? found.split("=")[1] : def;
+  };
+
+  if (args.length > 0 && !args[0].startsWith("--") && args[0].endsWith(".mp4")) {
     const out = generateContactSheet({
       inputVideo: args[0],
       outputPng: args[1],
@@ -141,9 +250,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     });
     console.log(`Generated 3x3 contact sheet: ${out}`);
   } else {
-    console.error(
-      "Usage:\n  node tools/studio-harness/contact-sheet.mjs <input.mp4> [output.png] [stepFrames]\n  node tools/studio-harness/contact-sheet.mjs --render --frames=320-410 [--composition=...] [--out=...] [--step=10]"
+    const comp = getFlag("comp", getFlag("composition", "GeminiCarbonVsClaudeOpus"));
+    const out = getFlag("out", undefined);
+    const scale = Number(getFlag("scale", "0.5"));
+    const res = await renderKeyframesContactSheet({
+      compositionId: comp,
+      outputPng: out,
+      scale,
+    });
+    console.log(
+      `Generated 3x3 contact sheet for ${res.compositionId} (frames: ${res.frames.join(",")}): ${res.outPath}`
     );
-    process.exit(1);
   }
 }

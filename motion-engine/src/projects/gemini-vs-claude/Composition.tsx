@@ -58,6 +58,7 @@ export const MainComparisonVideo: React.FC<MotionCompositionProps> = ({
   cameraIntensity = DEFAULT_MOTION_CONFIG.cameraIntensity,
   enableMotionBlur = DEFAULT_MOTION_CONFIG.enableMotionBlur,
   enableAudio = DEFAULT_MOTION_CONFIG.enableAudio,
+  masterVolume = DEFAULT_MOTION_CONFIG.masterVolume,
   accentTheme = DEFAULT_MOTION_CONFIG.accentTheme,
 }) => {
   return (
@@ -65,6 +66,7 @@ export const MainComparisonVideo: React.FC<MotionCompositionProps> = ({
       cameraIntensity={cameraIntensity}
       enableMotionBlur={enableMotionBlur}
       enableAudio={enableAudio}
+      masterVolume={masterVolume}
       accentTheme={accentTheme}
     >
       <div

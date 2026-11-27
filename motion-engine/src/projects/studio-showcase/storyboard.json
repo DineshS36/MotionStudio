@@ -1,0 +1,177 @@
+{
+  "id": "StudioShowcaseIR",
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "bgColor": "#07090E",
+  "leftGlowColor": "#38BDF8",
+  "rightGlowColor": "#818CF8",
+  "accentTheme": "cyber-cyan",
+  "cameraIntensity": 1,
+  "enableMotionBlur": true,
+  "audio": {
+    "enableAudio": true,
+    "masterVolume": 0.75
+  },
+  "scenes": [
+    {
+      "id": "showcase-hook",
+      "type": "hero-hook",
+      "durationInFrames": 105,
+      "cameraPreset": "impact-punch",
+      "eyebrow": "MOTION STUDIO IR // AGENT TOPOLOGIES",
+      "headline": "Three agent architectures.\nOne scaling cliff.",
+      "highlightWords": {
+        "Three": "#38BDF8",
+        "scaling": "#818CF8",
+        "cliff.": "#34D399"
+      },
+      "subtitle": "GraphFlow Swarm vs. DAG Pipeline vs. ReAct Single-Loop",
+      "source": "Studio Benchmark Suite v2.1 (Zero-TSX Storyboard)",
+      "impactBeatFrame": 18,
+      "accentColor": "#38BDF8",
+      "caption": "Compiled purely from declarative Storyboard IR JSON.",
+      "transitionOut": {
+        "type": "whipPan",
+        "durationInFrames": 14,
+        "direction": "from-right"
+      }
+    },
+    {
+      "id": "showcase-bars",
+      "type": "bar-race",
+      "durationInFrames": 120,
+      "cameraPreset": "push-in",
+      "eyebrow": "BENCHMARK 01 // PARALLEL TOOL DISPATCH",
+      "title": "Multi-Agent Task Completion Rate",
+      "source": "AgentBench Parallel Eval (120 Tasks)",
+      "maxValue": 100,
+      "decimals": 1,
+      "bars": [
+        {
+          "label": "GraphFlow Swarm",
+          "sublabel": "Async DAG + Critic Loop",
+          "value": 94.2,
+          "unit": "%",
+          "accent": "#38BDF8",
+          "highlight": true
+        },
+        {
+          "label": "DAG Pipeline",
+          "sublabel": "Static Fan-Out Workers",
+          "value": 81.6,
+          "unit": "%",
+          "accent": "#818CF8",
+          "highlight": false
+        },
+        {
+          "label": "ReAct Single-Loop",
+          "sublabel": "Sequential Thought-Action",
+          "value": 58.4,
+          "unit": "%",
+          "accent": "#34D399",
+          "highlight": false
+        }
+      ],
+      "caption": "Async GraphFlow leads static DAGs by +12.6% under fan-out.",
+      "transitionOut": {
+        "type": "kineticMaskWipe",
+        "durationInFrames": 14
+      }
+    },
+    {
+      "id": "showcase-overtake",
+      "type": "rank-overtake",
+      "durationInFrames": 120,
+      "cameraPreset": "whip-settle",
+      "eyebrow": "BENCHMARK 02 // CONTENTION STRESS",
+      "title": "Latency Shift at 12x Concurrency",
+      "source": "Concurrency Profiler (p95 SLA)",
+      "swapFrame": 36,
+      "modeBeforeLabel": "LOW LOAD (2 CONCURRENT TOOLS)",
+      "modeAfterLabel": "HIGH CONTENTION (12 CONCURRENT TOOLS)",
+      "noteTitle": "SCHEDULER INSIGHT",
+      "noteBody": "Static DAG pipelines overtake naive swarms when tool locks bottleneck shared state, unless backpressure queues are bounded.",
+      "items": [
+        {
+          "name": "GraphFlow Swarm",
+          "subtitle": "Event-driven actor mesh • Bounded queues",
+          "color": "#38BDF8",
+          "scoreBefore": 94.2,
+          "scoreAfter": 88.5
+        },
+        {
+          "name": "ReAct Single-Loop",
+          "subtitle": "Zero parallelism • Context bloat",
+          "color": "#34D399",
+          "scoreBefore": 72.0,
+          "scoreAfter": 61.4
+        },
+        {
+          "name": "DAG Pipeline",
+          "subtitle": "Deterministic stage barriers",
+          "color": "#818CF8",
+          "scoreBefore": 70.4,
+          "scoreAfter": 84.1
+        }
+      ],
+      "caption": "High tool contention flips static DAGs past sequential loops.",
+      "transitionOut": {
+        "type": "depthZoom",
+        "durationInFrames": 14
+      }
+    },
+    {
+      "id": "showcase-verdict",
+      "type": "verdict-card",
+      "durationInFrames": 117,
+      "cameraPreset": "push-in",
+      "eyebrow": "FINAL ARCHITECTURE SELECTION",
+      "headline": "Deploy the topology that matches contention.",
+      "highlightWords": {
+        "topology": "#38BDF8",
+        "contention.": "#34D399"
+      },
+      "source": "Motion Studio Declarative IR Compiler",
+      "impactBeatFrame": 22,
+      "cards": [
+        {
+          "title": "GraphFlow Swarm",
+          "subtitle": "Adaptive routing & parallel critics",
+          "badge": "94.2% PEAK",
+          "accentColor": "#38BDF8",
+          "metrics": [
+            { "label": "Best For", "value": "Open-ended research" },
+            { "label": "p95 Overhead", "value": "140 ms" }
+          ]
+        },
+        {
+          "title": "DAG Pipeline",
+          "subtitle": "Predictable fan-out / fan-in stages",
+          "badge": "84.1% STRESS",
+          "accentColor": "#818CF8",
+          "metrics": [
+            { "label": "Best For", "value": "Batch evals & ETL" },
+            { "label": "p95 Overhead", "value": "68 ms" }
+          ]
+        },
+        {
+          "title": "ReAct Loop",
+          "subtitle": "Minimal single-context iteration",
+          "badge": "LIGHTWEIGHT",
+          "accentColor": "#34D399",
+          "metrics": [
+            { "label": "Best For", "value": "1-3 tool lookups" },
+            { "label": "p95 Overhead", "value": "28 ms" }
+          ]
+        }
+      ],
+      "closingTagline": "GENERATED WITH ZERO CUSTOM SCENE TSX • STORYBOARD IR V2",
+      "caption": "Three topologies. Compiled deterministically from JSON.",
+      "transitionOut": {
+        "type": "none",
+        "durationInFrames": 0
+      }
+    }
+  ]
+}

@@ -25,9 +25,10 @@ function makeTickBurst(
   spacing = 5,
   volume = 0.2
 ): StudioAudioCue[] {
+  const safeSpacing = Math.max(3, spacing);
   return Array.from({ length: count }).map((_, i) => ({
     id: `${prefix}-tick-${i}`,
-    frame: startFrame + i * spacing,
+    frame: startFrame + i * safeSpacing,
     type: "counter-tick",
     volume: volume * (1 - i / (count * 1.4)),
     playbackRate: 0.96 + (i % 3) * 0.04,

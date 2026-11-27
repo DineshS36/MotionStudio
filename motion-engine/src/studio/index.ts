@@ -39,3 +39,6 @@ export * from "./transitions";
 
 // Audio Trigger Engine
 export { StudioAudioTrack } from "./audio/StudioAudioTrack";
+
+// Declarative Storyboard IR Engine (Wave 2)
+export * from "./storyboard";

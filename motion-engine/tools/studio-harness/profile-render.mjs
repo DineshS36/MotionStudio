@@ -1,86 +1,132 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundle } from "@remotion/bundler";
+import { openBrowser, renderStill, selectComposition } from "@remotion/renderer";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 
-export function profileRender({
-  compositionId = "GeminiCarbonVsClaudeOpus",
-  slices = [
-    { name: "Scene3-BarCounter", frames: "370-390" },
-    { name: "Scene7-Overtake", frames: "1510-1530" },
+const DEFAULT_SCENE_SAMPLES = {
+  GeminiCarbonVsClaudeOpus: [
+    { scene: "Scene 1: Hook", frame: 25 },
+    { scene: "Scene 2: Meet", frame: 180 },
+    { scene: "Scene 3: Intelligence", frame: 385 },
+    { scene: "Scene 4: RealWorld", frame: 711 },
+    { scene: "Scene 5: Cost", frame: 1033 },
+    { scene: "Scene 6: Cyber", frame: 1302 },
+    { scene: "Scene 7: Catch", frame: 1520 },
+    { scene: "Scene 8: Verdict", frame: 1791 },
   ],
-  concurrency = 3,
-  scale = 0.75,
-}) {
-  const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-  const results = [];
+};
 
-  for (const slice of slices) {
-    const [startStr, endStr] = slice.frames.split("-");
-    const frameCount = Math.max(1, Number(endStr) - Number(startStr) + 1);
-    const outFile = path.join(ENGINE_ROOT, "out", `_prof-${slice.name}.mp4`);
-    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+export async function profileRender({
+  compositionId = "GeminiCarbonVsClaudeOpus",
+  scale = 1,
+  budgetMs = 1500,
+} = {}) {
+  const entryPoint = path.join(ENGINE_ROOT, "src", "index.ts");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "motion-prof-"));
 
-    const t0 = performance.now();
-    execFileSync(
-      npxCmd,
-      [
-        "remotion",
-        "render",
-        compositionId,
-        outFile,
-        `--frames=${slice.frames}`,
-        `--scale=${scale}`,
-        `--concurrency=${concurrency}`,
-      ],
-      { cwd: ENGINE_ROOT, stdio: "pipe", shell: process.platform === "win32" }
-    );
-    const elapsedMs = performance.now() - t0;
-    const msPerFrame = elapsedMs / frameCount;
+  const tBundle0 = performance.now();
+  const serveUrl = await bundle({
+    entryPoint,
+    rspack: true,
+    onProgress: () => {},
+  });
+  const bundleTimeMs = Math.round(performance.now() - tBundle0);
 
-    fs.rmSync(outFile, { force: true });
-
-    results.push({
-      name: slice.name,
-      frames: slice.frames,
-      frameCount,
-      concurrency,
-      totalMs: Math.round(elapsedMs),
-      msPerFrame: Math.round(msPerFrame),
+  const browser = await openBrowser("chrome");
+  try {
+    const composition = await selectComposition({
+      serveUrl,
+      id: compositionId,
+      puppeteerInstance: browser,
     });
-  }
 
-  return results;
+    const samples =
+      DEFAULT_SCENE_SAMPLES[compositionId] ??
+      Array.from({ length: 8 }).map((_, i) => ({
+        scene: `Sample ${i + 1}`,
+        frame: Math.min(
+          composition.durationInFrames - 1,
+          Math.round(((i + 0.5) / 8) * composition.durationInFrames)
+        ),
+      }));
+
+    const scenes = [];
+    for (const sample of samples) {
+      const outPng = path.join(tmpDir, `prof-${sample.frame}.png`);
+      const t0 = performance.now();
+      await renderStill({
+        composition,
+        serveUrl,
+        frame: sample.frame,
+        output: outPng,
+        puppeteerInstance: browser,
+        scale,
+        overwrite: true,
+      });
+      const renderMs = Math.round(performance.now() - t0);
+      scenes.push({
+        scene: sample.scene,
+        frame: sample.frame,
+        renderMs,
+        overBudget: renderMs > budgetMs,
+      });
+    }
+
+    const avgRenderMs = Math.round(
+      scenes.reduce((acc, s) => acc + s.renderMs, 0) / Math.max(1, scenes.length)
+    );
+
+    return {
+      compositionId,
+      scale,
+      budgetMs,
+      bundleTimeMs,
+      avgRenderMs,
+      flaggedCount: scenes.filter((s) => s.overBudget).length,
+      scenes,
+    };
+  } finally {
+    await browser.close({ silent: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(serveUrl, { recursive: true, force: true });
+  }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   const args = process.argv.slice(2);
   const getFlag = (name, def) => {
     const found = args.find((a) => a.startsWith(`--${name}=`));
     return found ? found.split("=")[1] : def;
   };
-  const customFrames = getFlag("frames", null);
-  const slices = customFrames
-    ? [{ name: "CustomSlice", frames: customFrames }]
-    : undefined;
 
-  const report = profileRender({
-    compositionId: getFlag("composition", "GeminiCarbonVsClaudeOpus"),
-    slices,
-    concurrency: Number(getFlag("concurrency", "3")),
-    scale: Number(getFlag("scale", "0.75")),
+  const report = await profileRender({
+    compositionId: getFlag("comp", getFlag("composition", "GeminiCarbonVsClaudeOpus")),
+    scale: Number(getFlag("scale", "1")),
+    budgetMs: Number(getFlag("budget", "1500")),
   });
 
   if (args.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    for (const r of report) {
-      console.log(
-        `[PROFILE] ${r.name} (${r.frames}, ${r.frameCount}f @ concurrency=${r.concurrency}): ${r.totalMs}ms total (${r.msPerFrame} ms/frame)`
-      );
+    console.log(
+      `\n### Render Profile: \`${report.compositionId}\` (scale=${report.scale})\n`
+    );
+    console.log(`- **Bundle Time (one-time):** \`${report.bundleTimeMs} ms\``);
+    console.log(`- **Pure Avg Render Time:** \`${report.avgRenderMs} ms/frame\` (budget: \`${report.budgetMs} ms\`)\n`);
+    console.log("| Scene | Frame | Pure Render (ms) | Status |");
+    console.log("| :--- | ---: | ---: | :--- |");
+    for (const s of report.scenes) {
+      const status = s.overBudget ? "FLAG (>1500ms)" : "OK";
+      console.log(`| ${s.scene} | ${s.frame} | ${s.renderMs} ms | ${status} |`);
     }
+    console.log("\n```json\n" + JSON.stringify(report, null, 2) + "\n```");
   }
 }

@@ -6,6 +6,7 @@ export const motionCompositionSchema = z.object({
   cameraIntensity: z.number().min(0).max(2).default(1),
   enableMotionBlur: z.boolean().default(true),
   enableAudio: z.boolean().default(true),
+  masterVolume: z.number().min(0).max(1.5).default(0.75),
   accentTheme: z.enum(["default", "cyber-cyan", "gold-noir"]).default("default"),
 });
 
@@ -15,6 +16,7 @@ export const DEFAULT_MOTION_CONFIG: MotionCompositionProps = {
   cameraIntensity: 1,
   enableMotionBlur: true,
   enableAudio: true,
+  masterVolume: 0.75,
   accentTheme: "default",
 };
 
@@ -31,14 +33,11 @@ interface MotionConfigProviderProps extends Partial<MotionCompositionProps> {
   children: React.ReactNode;
 }
 
-/**
- * Exposes live Remotion Studio schema parameters (camera intensity, motion blur,
- * audio toggle, accent theme) to all scenes, camera rigs, surfaces, and transitions.
- */
 export const MotionConfigProvider: React.FC<MotionConfigProviderProps> = ({
   cameraIntensity = DEFAULT_MOTION_CONFIG.cameraIntensity,
   enableMotionBlur = DEFAULT_MOTION_CONFIG.enableMotionBlur,
   enableAudio = DEFAULT_MOTION_CONFIG.enableAudio,
+  masterVolume = DEFAULT_MOTION_CONFIG.masterVolume,
   accentTheme = DEFAULT_MOTION_CONFIG.accentTheme,
   children,
 }) => {
@@ -51,6 +50,7 @@ export const MotionConfigProvider: React.FC<MotionConfigProviderProps> = ({
         cameraIntensity,
         enableMotionBlur,
         enableAudio,
+        masterVolume,
         accentTheme,
         themePalette,
       }}

@@ -10,16 +10,16 @@ interface StudioAudioTrackProps {
 
 /**
  * Frame-locked audio cue engine powered by Remotion <Sequence> + <Html5Audio>.
- * Respects `enableAudio` from MotionConfigContext and triggers deterministic
- * PCM WAV assets from `public/sfx/`.
+ * Respects `enableAudio` and `masterVolume` from MotionConfigContext.
  */
 export const StudioAudioTrack: React.FC<StudioAudioTrackProps> = ({
   cues,
-  masterVolume = 0.85,
+  masterVolume,
 }) => {
-  const { enableAudio } = useMotionConfig();
+  const { enableAudio, masterVolume: ctxVolume } = useMotionConfig();
+  const effectiveMaster = masterVolume ?? ctxVolume;
 
-  if (!enableAudio || cues.length === 0) {
+  if (!enableAudio || effectiveMaster <= 0 || cues.length === 0) {
     return null;
   }
 
@@ -28,7 +28,10 @@ export const StudioAudioTrack: React.FC<StudioAudioTrackProps> = ({
       {cues.map((cue) => {
         const srcPath = cue.sfxPath ?? `/sfx/${cue.type}.wav`;
         const duration = cue.durationInFrames ?? 18;
-        const vol = Math.max(0, Math.min(1, (cue.volume ?? 0.6) * masterVolume));
+        const vol = Math.max(
+          0,
+          Math.min(1.5, (cue.volume ?? 0.6) * effectiveMaster)
+        );
 
         return (
           <Sequence
