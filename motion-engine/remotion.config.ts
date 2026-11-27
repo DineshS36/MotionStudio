@@ -11,3 +11,5 @@ Config.setRspack(true);
 Config.setVideoImageFormat("jpeg");
 Config.setOverwriteOutput(true);
 Config.setDefaultPremountInSeconds(2);
+// Cap default render concurrency for 16GB RAM / Intel Iris stability on full 1,836-frame renders
+Config.setConcurrency(3);
