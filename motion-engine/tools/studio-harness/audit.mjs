@@ -1,0 +1,157 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
+const SRC_ROOT = path.join(ENGINE_ROOT, "src");
+
+function walkFiles(dir, exts = [".ts", ".tsx"]) {
+  const results = [];
+  if (!fs.existsSync(dir)) return results;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkFiles(full, exts));
+    } else if (exts.some((ext) => entry.name.endsWith(ext))) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function parseNumericObject(source, constName) {
+  const regex = new RegExp(
+    `export\\s+const\\s+${constName}\\s*=\\s*\\{([\\s\\S]*?)\\}\\s*as\\s+const`,
+    "m"
+  );
+  const match = source.match(regex);
+  if (!match) return null;
+  const cleaned = match[1].replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const entries = {};
+  const lineRegex = /(\w+)\s*:\s*(\d+)/g;
+  let m;
+  while ((m = lineRegex.exec(cleaned)) !== null) {
+    entries[m[1]] = Number(m[2]);
+  }
+  return entries;
+}
+
+export function runAudit() {
+  const files = walkFiles(SRC_ROOT);
+  const errors = [];
+  const warnings = [];
+  const checks = [];
+
+  for (const file of files) {
+    const rel = path.relative(ENGINE_ROOT, file).replace(/\\/g, "/");
+    const content = fs.readFileSync(file, "utf8");
+    const lines = content.split(/\r?\n/);
+
+    // 1. Determinism checks
+    lines.forEach((line, i) => {
+      const lineNo = i + 1;
+      if (/transition\s*:/.test(line) && !/TransitionSeries/.test(line)) {
+        errors.push(`${rel}:${lineNo} CSS transition detected (non-pure animation)`);
+      }
+      if (/@keyframes/.test(line)) {
+        errors.push(`${rel}:${lineNo} CSS @keyframes detected`);
+      }
+      if (/requestAnimationFrame/.test(line)) {
+        errors.push(`${rel}:${lineNo} requestAnimationFrame detected`);
+      }
+      if (/Math\.random\s*\(/.test(line)) {
+        errors.push(`${rel}:${lineNo} Math.random() detected (use remotion random())`);
+      }
+      if (/backdropFilter\s*:/.test(line)) {
+        errors.push(`${rel}:${lineNo} backdropFilter detected (Chromium render perf hazard)`);
+      }
+      if (/@import\s+url\(['"]https:\/\/fonts\.googleapis\.com/.test(line)) {
+        errors.push(`${rel}:${lineNo} Duplicate Google Fonts @import detected`);
+      }
+      if (/<filter\s+id=["'][^"']+["']/.test(line)) {
+        errors.push(`${rel}:${lineNo} Hardcoded SVG <filter id="..."> detected`);
+      }
+    });
+
+    // 2. Sanitized useId() check for SVG filter urls
+    if (content.includes("useId(") && content.includes("url(#")) {
+      if (!/useId\(\)\.replace\(\s*\/:\/g\s*,\s*["']["']\s*\)/.test(content)) {
+        errors.push(
+          `${rel}: useId() paired with url(#...) must sanitize colons via .replace(/:/g, "")`
+        );
+      }
+    }
+
+    // 3. Layer 2 Studio Core isolation check
+    if (rel.startsWith("src/studio/")) {
+      if (/from\s+["'][^"']*projects\//.test(content)) {
+        errors.push(`${rel}: Studio Core must never import from src/projects/`);
+      }
+    }
+  }
+
+  // 4. Project TOTAL_FRAMES arithmetic gate
+  const projectsDir = path.join(SRC_ROOT, "projects");
+  if (fs.existsSync(projectsDir)) {
+    for (const proj of fs.readdirSync(projectsDir, { withFileTypes: true })) {
+      if (!proj.isDirectory()) continue;
+      const constFile = path.join(projectsDir, proj.name, "constants.ts");
+      if (!fs.existsSync(constFile)) continue;
+      const src = fs.readFileSync(constFile, "utf8");
+      const scenes = parseNumericObject(src, "SCENE_DURATIONS");
+      const transitions = parseNumericObject(src, "SCENE_TRANSITION_DURATIONS");
+      if (scenes && transitions) {
+        const sceneSum = Object.values(scenes).reduce((a, b) => a + b, 0);
+        const transSum = Object.values(transitions).reduce((a, b) => a + b, 0);
+        const expectedTotal = sceneSum - transSum;
+        checks.push({
+          project: proj.name,
+          sceneCount: Object.keys(scenes).length,
+          transitionCount: Object.keys(transitions).length,
+          sceneSum,
+          transitionSum: transSum,
+          expectedTotalFrames: expectedTotal,
+        });
+        if (Object.keys(transitions).length !== Object.keys(scenes).length - 1) {
+          warnings.push(
+            `projects/${proj.name}/constants.ts: transition count (${Object.keys(transitions).length}) != scene count - 1`
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    passed: errors.length === 0,
+    filesScanned: files.length,
+    errors,
+    warnings,
+    projects: checks,
+  };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const report = runAudit();
+  if (process.argv.includes("--json")) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`Studio Audit: scanned ${report.filesScanned} files`);
+    for (const p of report.projects) {
+      console.log(
+        `  Project '${p.project}': ${p.sceneCount} scenes (${p.sceneSum}f) - ${p.transitionCount} transitions (${p.transitionSum}f) = ${p.expectedTotalFrames} frames`
+      );
+    }
+    if (report.warnings.length > 0) {
+      console.log("Warnings:");
+      report.warnings.forEach((w) => console.log(`  [WARN] ${w}`));
+    }
+    if (report.errors.length > 0) {
+      console.error("Errors:");
+      report.errors.forEach((e) => console.error(`  [ERR] ${e}`));
+    } else {
+      console.log("Result: PASS (0 errors)");
+    }
+  }
+  process.exit(report.passed ? 0 : 1);
+}

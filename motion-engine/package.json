@@ -29,8 +29,12 @@
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",
     "lint": "eslint src && tsc",
+    "audit": "node tools/studio-harness/audit.mjs",
+    "sfx": "node tools/generate-sfx.mjs",
     "render": "remotion render GeminiCarbonVsClaudeOpus out/comparison-gemini-vs-claude.mp4 --concurrency=3",
-    "contact-sheet": "node scripts/contact-sheet.mjs"
+    "contact-sheet": "node tools/studio-harness/contact-sheet.mjs",
+    "profile": "node tools/studio-harness/profile-render.mjs",
+    "mcp": "node tools/studio-harness/mcp-server.mjs"
   },
   "allowScripts": {
     "esbuild": false
