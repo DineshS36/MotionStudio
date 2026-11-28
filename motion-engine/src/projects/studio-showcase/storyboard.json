@@ -11,7 +11,7 @@
   "enableMotionBlur": true,
   "audio": {
     "enableAudio": true,
-    "masterVolume": 0.75
+    "masterVolume": 1.0
   },
   "scenes": [
     {

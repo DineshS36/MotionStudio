@@ -131,9 +131,9 @@ export const StoryboardSchema = z.object({
   audio: z
     .object({
       enableAudio: z.boolean().default(true),
-      masterVolume: z.number().min(0).max(1.5).default(0.75),
+      masterVolume: z.number().min(0).max(1.5).default(1.0),
     })
-    .default({ enableAudio: true, masterVolume: 0.75 }),
+    .default({ enableAudio: true, masterVolume: 1.0 }),
   scenes: z.array(StoryboardSceneSchema).min(1),
 });
 

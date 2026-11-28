@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,6 +6,41 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 const SRC_ROOT = path.join(ENGINE_ROOT, "src");
+
+export function checkMediaAudio(mp4Path) {
+  const absPath = path.resolve(ENGINE_ROOT, mp4Path);
+  if (!fs.existsSync(absPath)) {
+    throw new Error(`Media file not found: ${absPath}`);
+  }
+  const probeOut = execFileSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "a",
+      "-show_entries",
+      "stream=codec_type,codec_name,sample_rate,channels",
+      "-of",
+      "json",
+      absPath,
+    ],
+    { encoding: "utf8" }
+  );
+  const parsed = JSON.parse(probeOut);
+  const streams = parsed.streams ?? [];
+  if (streams.length === 0) {
+    throw new Error(`No audio stream found in ${absPath}`);
+  }
+
+  const volOut = execFileSync(
+    "ffmpeg",
+    ["-hide_banner", "-i", absPath, "-af", "volumedetect", "-f", "null", "-"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  );
+  // ffmpeg writes volumedetect to stderr, capture via merged check if empty
+  return { absPath, streams, volOut };
+}
 
 function walkFiles(dir, exts = [".ts", ".tsx"]) {
   const results = [];
@@ -165,6 +201,32 @@ export function runAudit() {
           errors.push(`projects/${proj.name}/storyboard.json: invalid JSON (${String(err)})`);
         }
       }
+
+      const reelFile = path.join(projDir, "reel.json");
+      if (fs.existsSync(reelFile)) {
+        try {
+          const reel = JSON.parse(fs.readFileSync(reelFile, "utf8"));
+          if (!Number.isInteger(reel.durationInFrames) || reel.durationInFrames < 60) {
+            errors.push(`projects/${proj.name}/reel.json: durationInFrames must be >= 60`);
+          }
+          if (reel.width !== 1080 || reel.height !== 1920) {
+            warnings.push(
+              `projects/${proj.name}/reel.json: expected 1080x1920 vertical dimensions (got ${reel.width}x${reel.height})`
+            );
+          }
+          checks.push({
+            project: reel.id || proj.name,
+            kind: "creator-reel",
+            sceneCount: 1,
+            transitionCount: 0,
+            sceneSum: reel.durationInFrames,
+            transitionSum: 0,
+            expectedTotalFrames: reel.durationInFrames,
+          });
+        } catch (err) {
+          errors.push(`projects/${proj.name}/reel.json: invalid JSON (${String(err)})`);
+        }
+      }
     }
   }
 
@@ -178,6 +240,53 @@ export function runAudit() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const checkAudioIdx = process.argv.indexOf("--check-audio");
+  if (checkAudioIdx !== -1) {
+    const targetMp4 = process.argv[checkAudioIdx + 1];
+    if (!targetMp4) {
+      console.error("Usage: node tools/studio-harness/audit.mjs --check-audio <file.mp4>");
+      process.exit(1);
+    }
+    const absPath = path.resolve(ENGINE_ROOT, targetMp4);
+    if (!fs.existsSync(absPath)) {
+      console.error(`Media file not found: ${absPath}`);
+      process.exit(1);
+    }
+    const probe = execFileSync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type,codec_name,sample_rate,channels", "-of", "json", absPath],
+      { encoding: "utf8" }
+    );
+    const streams = JSON.parse(probe).streams ?? [];
+    if (streams.length === 0) {
+      console.error(`FAIL: No audio stream detected in ${absPath}`);
+      process.exit(1);
+    }
+    let volLog = "";
+    try {
+      execFileSync(
+        "ffmpeg",
+        ["-hide_banner", "-i", absPath, "-af", "volumedetect", "-f", "null", "-"],
+        { stdio: ["ignore", "pipe", "pipe"] }
+      );
+    } catch (e) {
+      volLog = String(e.stderr || "");
+    }
+    if (!volLog) {
+      const { spawnSync } = await import("node:child_process");
+      const res = spawnSync("ffmpeg", ["-hide_banner", "-i", absPath, "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" });
+      volLog = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+    }
+    const meanMatch = volLog.match(/mean_volume:\s*([-\d.]+)\s*dB/);
+    const maxMatch = volLog.match(/max_volume:\s*([-\d.]+)\s*dB/);
+    const meanDb = meanMatch ? Number(meanMatch[1]) : -Infinity;
+    const maxDb = maxMatch ? Number(maxMatch[1]) : -Infinity;
+    console.log(`Audio Audit (${path.basename(absPath)}): codec=${streams[0].codec_name} ${streams[0].sample_rate}Hz ch=${streams[0].channels}, mean_volume=${meanDb} dB, max_volume=${maxDb} dB`);
+    const pass = meanDb > -24.0 && maxDb > -6.0;
+    console.log(pass ? "Result: PASS (audible broadcast range)" : "Result: FAIL (audio below loudness threshold)");
+    process.exit(pass ? 0 : 1);
+  }
+
   const report = runAudit();
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));

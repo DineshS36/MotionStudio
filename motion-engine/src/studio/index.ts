@@ -42,3 +42,6 @@ export { StudioAudioTrack } from "./audio/StudioAudioTrack";
 
 // Declarative Storyboard IR Engine (Wave 2)
 export * from "./storyboard";
+
+// 9:16 Creator A-Roll & Viral Motion Graphics Engine (Wave 3)
+export * from "./creator";

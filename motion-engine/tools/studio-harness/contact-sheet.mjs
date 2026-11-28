@@ -13,6 +13,7 @@ const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 
 const STRATEGIC_FRAMES = {
   GeminiCarbonVsClaudeOpus: [25, 139, 200, 333, 385, 711, 1033, 1520, 1791],
+  CreatorReelDemo: [18, 45, 95, 125, 165, 205, 260, 305, 345],
 };
 
 function findWinGetFfmpeg() {
@@ -153,6 +154,10 @@ export async function renderKeyframesContactSheet({
         )
       );
 
+    // Use slimmer tile width for portrait 9:16 compositions so 3x3 PNG stays crisp & readable
+    const effectiveTileWidth =
+      composition.height > composition.width ? Math.min(420, tileWidth) : tileWidth;
+
     const { bin, hasDrawtext } = resolveFfmpegPath({ requireTile: true });
     const winFont =
       process.platform === "win32" &&
@@ -186,7 +191,7 @@ export async function renderKeyframesContactSheet({
               "-i",
               rawPng,
               "-vf",
-              `scale=${tileWidth}:-1,drawtext=text='FR ${frameNum}'${fontArg}:x=14:y=14:fontsize=20:fontcolor=0xF2F2F2:box=1:boxcolor=0x0B0D12@0.8:boxborderw=6`,
+              `scale=${effectiveTileWidth}:-1,drawtext=text='FR ${frameNum}'${fontArg}:x=14:y=14:fontsize=20:fontcolor=0xF2F2F2:box=1:boxcolor=0x0B0D12@0.8:boxborderw=6`,
               "-frames:v",
               "1",
               "-update",
@@ -214,7 +219,7 @@ export async function renderKeyframesContactSheet({
         "-i",
         path.join(tmpDir, "tile-%d.png"),
         "-vf",
-        `scale=${tileWidth}:-1,tile=3x3:padding=8:margin=8:color=0x0B0D12`,
+        `scale=${effectiveTileWidth}:-1,tile=3x3:padding=8:margin=8:color=0x0B0D12`,
         "-frames:v",
         "1",
         "-update",

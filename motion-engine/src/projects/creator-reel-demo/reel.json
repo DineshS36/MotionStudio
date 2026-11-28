@@ -1,0 +1,101 @@
+{
+  "id": "CreatorReelDemo",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "durationInFrames": 360,
+  "accentTheme": "cyber-cyan",
+  "accentColor": "#38BDF8",
+  "cameraIntensity": 1,
+  "enableMotionBlur": true,
+  "audio": {
+    "enableAudio": true,
+    "masterVolume": 1.0,
+    "bedVolume": 0.34
+  },
+  "punchInBeats": [0, 90, 210],
+  "behindHeadline": {
+    "text": "SOUND\nEFFECTS",
+    "startFrame": 8,
+    "endFrame": 225
+  },
+  "hookPill": {
+    "number": 1,
+    "label": "Expertise Hook",
+    "startFrame": 16
+  },
+  "viewBadge": {
+    "value": "40.5M",
+    "label": "VIEWS",
+    "startFrame": 34
+  },
+  "kpiCard": {
+    "title": "Views",
+    "value": 990732,
+    "deltaText": "+122.0% vs 18 Oct",
+    "startFrame": 110
+  },
+  "phoneMockup": {
+    "label": "EDITED REEL",
+    "startFrame": 145,
+    "tiltDeg": -6
+  },
+  "splitInsert": {
+    "startFrame": 248,
+    "endFrame": 328,
+    "topTitle": "RETENTION TELEMETRY",
+    "bottomTitle": "SUBJECT MATTE LAYER"
+  },
+  "comments": [
+    {
+      "handle": "@dev_kaito",
+      "text": "The behind-the-head typography depth is insane.",
+      "likes": "4.2K",
+      "accent": "#38BDF8"
+    },
+    {
+      "handle": "@nina.edits",
+      "text": "How did you sync those sound effects to every pop?",
+      "likes": "1.9K",
+      "accent": "#818CF8"
+    },
+    {
+      "handle": "@marcus_ai",
+      "text": "990K views from a single hook swap. Wild.",
+      "likes": "3.1K",
+      "accent": "#34D399"
+    },
+    {
+      "handle": "@sara.motion",
+      "text": "Cleanest 9:16 programmatic edit I've seen.",
+      "likes": "2.7K",
+      "accent": "#38BDF8"
+    }
+  ],
+  "words": [
+    { "word": "USE", "startMs": 150, "endMs": 450 },
+    { "word": "THREE", "startMs": 450, "endMs": 800, "highlight": "accent" },
+    { "word": "LAYERS", "startMs": 800, "endMs": 1250 },
+    { "word": "TO", "startMs": 1350, "endMs": 1600 },
+    { "word": "MAKE", "startMs": 1600, "endMs": 1950 },
+    { "word": "ANY", "startMs": 1950, "endMs": 2250 },
+    { "word": "HOOK", "startMs": 2350, "endMs": 2850, "highlight": "glow" },
+    { "word": "STOP", "startMs": 2850, "endMs": 3300, "highlight": "red" },
+    { "word": "SCROLLING", "startMs": 3300, "endMs": 3900 },
+    { "word": "PLACE", "startMs": 4100, "endMs": 4450 },
+    { "word": "TYPE", "startMs": 4450, "endMs": 4850, "highlight": "accent" },
+    { "word": "BEHIND", "startMs": 4850, "endMs": 5350 },
+    { "word": "POP", "startMs": 5500, "endMs": 5850, "highlight": "glow" },
+    { "word": "REAL", "startMs": 5850, "endMs": 6250 },
+    { "word": "PROOF", "startMs": 6250, "endMs": 6850, "highlight": "accent" },
+    { "word": "AND", "startMs": 7000, "endMs": 7300 },
+    { "word": "LOCK", "startMs": 7300, "endMs": 7750 },
+    { "word": "AUDIO", "startMs": 7750, "endMs": 8300, "highlight": "glow" },
+    { "word": "TO", "startMs": 8500, "endMs": 8800 },
+    { "word": "EVERY", "startMs": 8800, "endMs": 9300 },
+    { "word": "BEAT", "startMs": 9300, "endMs": 9900, "highlight": "accent" },
+    { "word": "EXPORT", "startMs": 10200, "endMs": 10700 },
+    { "word": "IN", "startMs": 10700, "endMs": 11000 },
+    { "word": "SECONDS", "startMs": 11000, "endMs": 11850, "highlight": "glow" }
+  ]
+}

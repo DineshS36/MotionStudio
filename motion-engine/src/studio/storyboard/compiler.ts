@@ -40,25 +40,33 @@ export function computeStoryboardTimeline(
       transitionOut: scene.transitionOut,
     });
 
-    // Scene beat SFX
+    // Scene beat SFX (calibrated for broadcast loudness)
     if (scene.type === "hero-hook" || scene.type === "verdict-card") {
+      if (scene.type === "hero-hook") {
+        audioCues.push({
+          id: `ir-${scene.id}-riser`,
+          frame: cursor + 2,
+          type: "riser-swoosh",
+          volume: 0.72,
+          durationInFrames: 24,
+        });
+      }
       audioCues.push({
         id: `ir-${scene.id}-impact`,
         frame: cursor + scene.impactBeatFrame,
         type: "impact-sub",
-        volume: 0.65,
-        durationInFrames: 16,
+        volume: 0.92,
+        durationInFrames: 24,
       });
     } else if (scene.type === "rank-overtake") {
       audioCues.push({
         id: `ir-${scene.id}-swap`,
         frame: cursor + scene.swapFrame,
         type: "impact-sub",
-        volume: 0.68,
-        durationInFrames: 16,
+        volume: 0.9,
+        durationInFrames: 24,
       });
     } else if (scene.type === "bar-race") {
-      // Throttled counter ticks (>= 3 frames apart) + winner lock-in sub hit
       const tickCount = 5;
       const spacing = 4;
       for (let t = 0; t < tickCount; t++) {
@@ -66,17 +74,17 @@ export function computeStoryboardTimeline(
           id: `ir-${scene.id}-tick-${t}`,
           frame: cursor + 22 + t * spacing,
           type: "counter-tick",
-          volume: 0.2 * (1 - t / (tickCount * 1.5)),
+          volume: 0.52 * (1 - t / (tickCount * 1.6)),
           playbackRate: 0.96 + (t % 3) * 0.04,
-          durationInFrames: 4,
+          durationInFrames: 8,
         });
       }
       audioCues.push({
         id: `ir-${scene.id}-win`,
         frame: cursor + 65,
         type: "impact-sub",
-        volume: 0.62,
-        durationInFrames: 16,
+        volume: 0.88,
+        durationInFrames: 24,
       });
     }
 
@@ -88,17 +96,17 @@ export function computeStoryboardTimeline(
           id: `ir-tr-${scene.id}`,
           frame: transitionStart,
           type: "wipe-shimmer",
-          volume: 0.45,
-          durationInFrames: overlap,
+          volume: 0.82,
+          durationInFrames: Math.max(24, overlap),
         });
       } else {
         audioCues.push({
           id: `ir-tr-${scene.id}`,
           frame: transitionStart,
           type: "whip-whoosh",
-          volume: 0.5,
+          volume: 0.85,
           playbackRate: scene.transitionOut.type === "depthZoom" ? 0.88 : 1,
-          durationInFrames: overlap,
+          durationInFrames: Math.max(24, overlap),
         });
       }
     }

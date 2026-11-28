@@ -6,7 +6,7 @@ export const motionCompositionSchema = z.object({
   cameraIntensity: z.number().min(0).max(2).default(1),
   enableMotionBlur: z.boolean().default(true),
   enableAudio: z.boolean().default(true),
-  masterVolume: z.number().min(0).max(1.5).default(0.75),
+  masterVolume: z.number().min(0).max(1.5).default(1.0),
   accentTheme: z.enum(["default", "cyber-cyan", "gold-noir"]).default("default"),
 });
 
@@ -16,7 +16,7 @@ export const DEFAULT_MOTION_CONFIG: MotionCompositionProps = {
   cameraIntensity: 1,
   enableMotionBlur: true,
   enableAudio: true,
-  masterVolume: 0.75,
+  masterVolume: 1.0,
   accentTheme: "default",
 };
 

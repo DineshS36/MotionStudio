@@ -31,7 +31,9 @@ export type StudioAudioCueType =
   | "whip-whoosh"
   | "impact-sub"
   | "counter-tick"
-  | "wipe-shimmer";
+  | "wipe-shimmer"
+  | "ui-pop"
+  | "riser-swoosh";
 
 export interface StudioAudioCue {
   id: string;
@@ -43,4 +45,15 @@ export interface StudioAudioCue {
   volume?: number;
   playbackRate?: number;
   durationInFrames?: number;
+}
+
+export interface StudioMusicBedConfig {
+  /** Path relative to public/ (e.g., "/sfx/ambient-pulse-bed.wav") */
+  src: string;
+  volume: number;
+  loop?: boolean;
+  /** Duration of one loop cycle in frames (e.g., 480 frames for 16s @ 30fps) */
+  loopDurationInFrames?: number;
+  duckDuringSpeech?: boolean;
+  duckRanges?: Array<{ startFrame: number; endFrame: number }>;
 }

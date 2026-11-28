@@ -16,3 +16,4 @@ Architecture invariant:
 3. **Non-Linear Transitions & Frame-Locked Audio** → [03-transitions-and-audio.md](./03-transitions-and-audio.md)
 4. **Eval Harness, Contact Sheets & Profiling** → [04-eval-and-verification.md](./04-eval-and-verification.md)
 5. **Declarative Storyboard IR Authoring** → [05-storyboard-ir.md](./05-storyboard-ir.md)
+6. **9:16 Creator A-Roll & Viral Reels** → [06-creator-reels.md](./06-creator-reels.md)
