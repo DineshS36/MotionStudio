@@ -1,0 +1,464 @@
+"""Unit and end-to-end integration tests for MotionStudio Phase 1 pipeline."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+PIPELINE_DIR = REPO_ROOT / "pipeline"
+ENGINE_DIR = REPO_ROOT / "motion-engine"
+
+if str(PIPELINE_DIR) not in sys.path:
+    sys.path.insert(0, str(PIPELINE_DIR))
+
+from audio_dsp import measure_loudness, probe_duration_ms, run_ffmpeg, run_ffprobe  # noqa: E402
+from ingest import build_parser, run_ingest  # noqa: E402
+from smart_cut import RawWord, build_edit_decision_list  # noqa: E402
+from telemetry import build_caption_chunks, remap_words_post_cut  # noqa: E402
+from tts_adapter import WindowsSAPITTSAdapter  # noqa: E402
+
+
+def _synthesize_speech_like_burst(
+    duration_sec: float,
+    *,
+    sample_rate: int = 48000,
+    amplitude: float = 0.28,
+    f0_base: float = 150.0,
+) -> np.ndarray:
+    """Generate modulated harmonic formant burst that triggers neural VAD deterministically."""
+    n = int(round(duration_sec * sample_rate))
+    t = np.linspace(0.0, duration_sec, n, endpoint=False, dtype=np.float32)
+    f0 = f0_base + 28.0 * np.sin(2.0 * np.pi * 2.5 * t)
+    phase = 2.0 * np.pi * np.cumsum(f0) / float(sample_rate)
+    glottal = np.sin(phase) + 0.6 * np.sin(2.0 * phase) + 0.35 * np.sin(3.0 * phase)
+    formants = (
+        0.5 * np.sin(2.0 * np.pi * 550.0 * t)
+        + 0.35 * np.sin(2.0 * np.pi * 1500.0 * t)
+        + 0.15 * np.sin(2.0 * np.pi * 2400.0 * t)
+    )
+    syllable_env = 0.5 * (1.0 - np.cos(2.0 * np.pi * 4.5 * t))
+    fade = np.ones_like(t)
+    ramp = min(int(0.02 * sample_rate), n // 4)
+    if ramp > 0:
+        fade[:ramp] = np.linspace(0.0, 1.0, ramp, dtype=np.float32)
+        fade[-ramp:] = np.linspace(1.0, 0.0, ramp, dtype=np.float32)
+    signal = amplitude * (0.5 * glottal + 0.5 * formants) * syllable_env * fade
+    return np.clip(signal, -0.98, 0.98).astype(np.float32)
+
+
+def _write_pcm16_wav(path: Path, samples: np.ndarray, sample_rate: int = 48000) -> Path:
+    pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm.tobytes())
+    return path
+
+
+def _validate_telemetry_with_ts_zod(telemetry_json: Path, tmp_dir: Path) -> dict:
+    """Transpile motion-engine/src/pipeline/*.ts via repo TypeScript and run real Zod validateTelemetry."""
+    compiled_dir = tmp_dir / "_ts_compiled"
+    compiled_dir.mkdir(parents=True, exist_ok=True)
+
+    node_script = r"""
+const fs = require("fs");
+const path = require("path");
+const ts = require(process.argv[1]);
+
+const engineDir = process.argv[2];
+const outDir = process.argv[3];
+const telemetryFile = process.argv[4];
+
+const files = [
+  "src/studio/tokens.ts",
+  "src/pipeline/telemetry.schema.ts",
+  "src/pipeline/telemetry.loader.ts",
+  "src/pipeline/index.ts",
+];
+
+for (const rel of files) {
+  const srcPath = path.join(engineDir, rel);
+  const srcText = fs.readFileSync(srcPath, "utf8");
+  const transpiled = ts.transpileModule(srcText, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true,
+      strict: true,
+    },
+    fileName: srcPath,
+  });
+  const destPath = path.join(outDir, rel.replace(/\.ts$/, ".js"));
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, transpiled.outputText, "utf8");
+}
+
+// Ensure node resolves zod from motion-engine/node_modules
+module.paths.unshift(path.join(engineDir, "node_modules"));
+const loader = require(path.join(outDir, "src/pipeline/index.js"));
+const raw = JSON.parse(fs.readFileSync(telemetryFile, "utf8"));
+const parsed = loader.validateTelemetry(raw);
+
+const frame0Energy = loader.getEnergyAtFrame(parsed, 0);
+const mappedFrame = loader.msToFrame(1000, parsed.source.fps);
+const activeWord = parsed.words.length > 0 ? loader.getActiveWordAtFrame(parsed, parsed.words[0].startFrame) : null;
+const activeCaption = parsed.captions.length > 0 ? loader.getActiveCaptionAtFrame(parsed, parsed.captions[0].startFrame) : null;
+
+console.log(JSON.stringify({
+  ok: true,
+  schemaVersion: parsed.schemaVersion,
+  frame0Energy,
+  mappedFrame,
+  activeWordId: activeWord ? activeWord.id : null,
+  activeCaptionId: activeCaption ? activeCaption.id : null,
+}));
+"""
+    env = os.environ.copy()
+    env["NODE_PATH"] = str(ENGINE_DIR / "node_modules")
+    proc = subprocess.run(
+        [
+            "node",
+            "-e",
+            node_script,
+            str(ENGINE_DIR / "node_modules" / "typescript"),
+            str(ENGINE_DIR),
+            str(compiled_dir),
+            str(telemetry_json),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, f"TypeScript Zod validation failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    return json.loads(proc.stdout.strip())
+
+
+def test_edl_filler_safety_and_crossfade_remapping() -> None:
+    """Verify EDL cuts long silences & isolated fillers while protecting abutting real words."""
+    raw_words = [
+        RawWord("Hello", 400, 750, 0.96),
+        RawWord("um", 1050, 1250, 0.90),        # Isolated: 300ms after Hello, 350ms before world -> CUT
+        RawWord("world", 1600, 2000, 0.97),
+        RawWord("um", 2040, 2180, 0.88),        # Unsafe: only 40ms after world -> KEEP
+        RawWord("today.", 2210, 2600, 0.95),
+        RawWord("Next", 4100, 4450, 0.96),      # After 1.5s pause -> separate segment
+        RawWord("beat!", 4500, 4900, 0.97),
+    ]
+    edl = build_edit_decision_list(
+        total_duration_ms=5200,
+        vad_intervals_ms=[(380, 780), (1040, 1260), (1580, 2620), (4080, 4920)],
+        raw_words=raw_words,
+        has_video=False,
+        fps=30.0,
+        cut_silence=True,
+        cut_fillers=True,
+        max_pause_ms=350,
+        pad_lead_ms=90,
+        pad_tail_ms=110,
+        crossfade_ms=15,
+    )
+
+    # Isolated filler index 1 ("um") removed; unsafe filler index 3 kept
+    assert 1 in edl.removed_filler_word_indices
+    assert 3 not in edl.removed_filler_word_indices
+    assert any(not s.kept and s.reason == "filler" for s in edl.segments)
+    assert any(not s.kept and s.reason == "silence" for s in edl.segments)
+    assert edl.expected_cut_ms < 5200
+
+    remapped = remap_words_post_cut(
+        raw_words,
+        edl,
+        fps=30,
+        cut_duration_ms=int(round(edl.expected_cut_ms)),
+        emphasis_frames=[],
+    )
+    texts = [w.text for w in remapped]
+    assert texts == ["Hello", "world", "um", "today.", "Next", "beat!"]
+    for i in range(1, len(remapped)):
+        assert remapped[i].start_ms >= remapped[i - 1].start_ms
+
+    captions = build_caption_chunks(remapped, fps=30, max_caption_words=4, pause_break_ms=220)
+    assert len(captions) == 3
+    assert captions[0].text == "Hello"
+    assert captions[1].text == "world um today."
+    assert captions[2].text == "Next beat!"
+
+
+def test_synthetic_wav_ingest_end_to_end(tmp_path: Path) -> None:
+    """Run full pipeline on synthetic formant-burst WAV with 1.2s silences and verify all invariants."""
+    sr = 48000
+    silence_lead = np.zeros(int(0.6 * sr), dtype=np.float32)
+    silence_gap = np.zeros(int(1.2 * sr), dtype=np.float32)
+    burst_a = _synthesize_speech_like_burst(1.1, sample_rate=sr, amplitude=0.22, f0_base=145.0)
+    burst_b = _synthesize_speech_like_burst(1.1, sample_rate=sr, amplitude=0.52, f0_base=175.0)
+    burst_c = _synthesize_speech_like_burst(1.0, sample_rate=sr, amplitude=0.24, f0_base=155.0)
+
+    raw_audio = np.concatenate([silence_lead, burst_a, silence_gap, burst_b, silence_gap, burst_c, silence_lead])
+    raw_wav = _write_pcm16_wav(tmp_path / "synthetic_voice.wav", raw_audio, sample_rate=sr)
+    out_dir = tmp_path / "out_wav"
+
+    args = build_parser().parse_args(
+        [
+            "--input",
+            str(raw_wav),
+            "--out-dir",
+            str(out_dir),
+            "--fps",
+            "30",
+            "--mode",
+            "voiceover",
+            "--denoise",
+            "auto",
+            "--cut-silence",
+            "true",
+            "--cut-fillers",
+            "true",
+            "--whisper-model",
+            "tiny.en",
+            "--target-lufs",
+            "-14",
+        ]
+    )
+    telemetry = run_ingest(args)
+
+    assert (out_dir / "clean_voice.wav").is_file()
+    assert (out_dir / "master_voice.wav").is_file()
+    assert not (out_dir / "master_video.mp4").exists()
+    assert (out_dir / "cuts.json").is_file()
+    assert (out_dir / "studio_telemetry.json").is_file()
+
+    # Verify loudness within +-1.5 LU of -14 LUFS
+    loud = measure_loudness(out_dir / "master_voice.wav", target_lufs=-14.0)
+    measured_lufs = float(loud["input_i"])
+    assert abs(measured_lufs - (-14.0)) <= 1.5, f"Expected ~-14 LUFS, got {measured_lufs}"
+    assert abs(telemetry["processingMeta"]["postLufs"] - (-14.0)) <= 1.5
+
+    # Verify 1.2s silences were cleanly cut
+    assert telemetry["source"]["mediaType"] == "audio"
+    assert telemetry["source"]["cutDurationMs"] < telemetry["source"]["originalDurationMs"] - 1000
+    assert telemetry["assets"]["masterVideoPath"] is None
+
+    # Verify FFprobe actual duration matches telemetry within <= 33ms
+    actual_ms = probe_duration_ms(out_dir / "master_voice.wav")
+    assert abs(telemetry["source"]["cutDurationMs"] - actual_ms) <= 33
+
+    # Verify RMS energy envelope & emphasis detection
+    env = telemetry["audioEnvelope"]
+    assert env["frameCount"] == len(env["rmsPerFrame"])
+    assert all(0.0 <= v <= 1.0 for v in env["rmsPerFrame"])
+    assert len(env["emphasisFrames"]) >= 1
+
+    # Verify real TypeScript Zod schema validation
+    zod_res = _validate_telemetry_with_ts_zod(out_dir / "studio_telemetry.json", tmp_path)
+    assert zod_res["ok"] is True
+    assert zod_res["schemaVersion"] == "1.0.0"
+
+
+def test_synthetic_mp4_ingest_end_to_end(tmp_path: Path) -> None:
+    """Run full pipeline on synthetic 30fps MP4 with 1.2s silences and verify CFR + A/V sync."""
+    sr = 48000
+    silence_lead = np.zeros(int(0.5 * sr), dtype=np.float32)
+    silence_gap = np.zeros(int(1.2 * sr), dtype=np.float32)
+    burst_1 = _synthesize_speech_like_burst(1.0, sample_rate=sr, amplitude=0.25)
+    burst_2 = _synthesize_speech_like_burst(1.1, sample_rate=sr, amplitude=0.35)
+    audio = np.concatenate([silence_lead, burst_1, silence_gap, burst_2, silence_lead])
+
+    wav_src = _write_pcm16_wav(tmp_path / "mp4_audio_src.wav", audio, sample_rate=sr)
+    total_sec = audio.size / float(sr)
+    mp4_src = tmp_path / "synthetic_talking_head.mp4"
+
+    run_ffmpeg(
+        [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size=640x360:rate=30:duration={total_sec:.3f}",
+            "-i",
+            str(wav_src),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            "30",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-shortest",
+            str(mp4_src),
+        ]
+    )
+
+    out_dir = tmp_path / "out_mp4"
+    args = build_parser().parse_args(
+        [
+            "--input",
+            str(mp4_src),
+            "--out-dir",
+            str(out_dir),
+            "--fps",
+            "30",
+            "--mode",
+            "talking-head",
+            "--denoise",
+            "auto",
+            "--cut-silence",
+            "true",
+            "--cut-fillers",
+            "true",
+            "--whisper-model",
+            "tiny.en",
+            "--target-lufs",
+            "-14",
+        ]
+    )
+    telemetry = run_ingest(args)
+
+    master_mp4 = out_dir / "master_video.mp4"
+    master_wav = out_dir / "master_voice.wav"
+    assert master_mp4.is_file()
+    assert master_wav.is_file()
+    assert telemetry["source"]["mediaType"] == "video"
+    assert telemetry["source"]["width"] == 640
+    assert telemetry["source"]["height"] == 360
+    assert telemetry["source"]["cutDurationMs"] < telemetry["source"]["originalDurationMs"] - 800
+
+    # Verify Constant Frame Rate 30/1
+    probe_proc = run_ffprobe(
+        [
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate,avg_frame_rate",
+            "-of",
+            "json",
+            str(master_mp4),
+        ]
+    )
+    vstream = json.loads(probe_proc.stdout)["streams"][0]
+    assert vstream["r_frame_rate"] == "30/1"
+    assert vstream["avg_frame_rate"] == "30/1"
+
+    # Verify A/V & telemetry duration match within <= 33ms
+    wav_ms = probe_duration_ms(master_wav)
+    mp4_ms = probe_duration_ms(master_mp4)
+    assert abs(telemetry["source"]["cutDurationMs"] - wav_ms) <= 33
+    assert abs(mp4_ms - wav_ms) <= 33
+
+    # Verify loudness within +-1.5 LU of -14 LUFS
+    loud = measure_loudness(master_wav, target_lufs=-14.0)
+    assert abs(float(loud["input_i"]) - (-14.0)) <= 1.5
+
+    # Verify TypeScript Zod validation
+    zod_res = _validate_telemetry_with_ts_zod(out_dir / "studio_telemetry.json", tmp_path)
+    assert zod_res["ok"] is True
+
+
+def test_passthrough_no_cuts_preserves_duration(tmp_path: Path) -> None:
+    """Verify --cut-silence false --cut-fillers false keeps full mastered timing intact."""
+    sr = 48000
+    audio = np.concatenate(
+        [
+            np.zeros(int(0.6 * sr), dtype=np.float32),
+            _synthesize_speech_like_burst(0.9, sample_rate=sr),
+            np.zeros(int(1.2 * sr), dtype=np.float32),
+            _synthesize_speech_like_burst(0.9, sample_rate=sr),
+        ]
+    )
+    wav_src = _write_pcm16_wav(tmp_path / "passthrough.wav", audio, sample_rate=sr)
+    out_dir = tmp_path / "out_passthrough"
+
+    args = build_parser().parse_args(
+        [
+            "--input",
+            str(wav_src),
+            "--out-dir",
+            str(out_dir),
+            "--mode",
+            "voiceover",
+            "--denoise",
+            "off",
+            "--cut-silence",
+            "false",
+            "--cut-fillers",
+            "false",
+            "--whisper-model",
+            "tiny.en",
+        ]
+    )
+    telemetry = run_ingest(args)
+    assert telemetry["processingMeta"]["denoiseEngine"] == "off"
+    assert abs(telemetry["source"]["cutDurationMs"] - telemetry["source"]["originalDurationMs"]) <= 33
+    assert len(telemetry["cuts"]) == 1
+    assert telemetry["cuts"][0]["kept"] is True
+
+
+def test_spoken_speech_whisper_words_and_captions(tmp_path: Path) -> None:
+    """Verify end-to-end Whisper word extraction, post-cut remapping, and caption chunking on spoken voice."""
+    tts = WindowsSAPITTSAdapter()
+    if not tts.is_available():
+        pytest.skip("Windows SAPI TTS not available")
+
+    part1 = tmp_path / "part1.wav"
+    part2 = tmp_path / "part2.wav"
+    tts.synthesize("Motion studio builds crisp videos.", part1)
+    tts.synthesize("Every frame stays locked.", part2)
+
+    sr = 48000
+    def _load_f32(p: Path) -> np.ndarray:
+        with wave.open(str(p), "rb") as wf:
+            raw = wf.readframes(wf.getnframes())
+        return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+    combined = np.concatenate(
+        [
+            np.zeros(int(0.4 * sr), dtype=np.float32),
+            _load_f32(part1),
+            np.zeros(int(1.2 * sr), dtype=np.float32),
+            _load_f32(part2),
+            np.zeros(int(0.4 * sr), dtype=np.float32),
+        ]
+    )
+    spoken_wav = _write_pcm16_wav(tmp_path / "spoken_combined.wav", combined, sample_rate=sr)
+    out_dir = tmp_path / "out_spoken"
+
+    args = build_parser().parse_args(
+        [
+            "--input",
+            str(spoken_wav),
+            "--out-dir",
+            str(out_dir),
+            "--fps",
+            "30",
+            "--mode",
+            "voiceover",
+            "--whisper-model",
+            "tiny.en",
+        ]
+    )
+    telemetry = run_ingest(args)
+
+    assert telemetry["source"]["cutDurationMs"] < telemetry["source"]["originalDurationMs"] - 800
+    assert len(telemetry["words"]) >= 6
+    assert len(telemetry["captions"]) >= 2
+    for w in telemetry["words"]:
+        assert 0 <= w["startMs"] <= w["endMs"] <= telemetry["source"]["cutDurationMs"]
+        assert 0 <= w["startFrame"] <= w["endFrame"] <= telemetry["audioEnvelope"]["frameCount"]
+
+    zod_res = _validate_telemetry_with_ts_zod(out_dir / "studio_telemetry.json", tmp_path)
+    assert zod_res["ok"] is True
+    assert zod_res["activeWordId"] == 0
+    assert zod_res["activeCaptionId"] == 0

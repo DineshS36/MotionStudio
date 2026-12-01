@@ -1,0 +1,8 @@
+# MotionStudio Phase 1 Pipeline Dependencies (Python 3.11 / 3.12 recommended on Windows)
+numpy>=1.26.4,<3.0
+onnxruntime>=1.18.0
+faster-whisper>=1.1.0
+pytest>=8.0.0
+
+# Optional neural vocal isolation (requires matching PyTorch + torchaudio CPU build):
+# deepfilternet>=0.5.6

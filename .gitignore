@@ -33,3 +33,16 @@ pnpm-debug.log*
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Python / Phase 1 Media Pipeline
+.venv/
+**/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+**/.pytest_cache/
+*.egg-info/
+pipeline/tests/.tmp/
+motion-engine/public/ingest/
