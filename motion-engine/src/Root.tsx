@@ -12,6 +12,17 @@ import {
   calculateStoryboardMetadata,
   computeStoryboardTimeline,
 } from "./studio";
+import {
+  DEMO_MANIFEST_16X9,
+  DEMO_MANIFEST_9X16,
+  MotionStudioV2,
+  SceneManifestSchema,
+  calculateMotionStudioV2Metadata,
+} from "./v2";
+import {
+  CLAUDE_REEL_MANIFEST_16X9,
+  CLAUDE_REEL_MANIFEST_9X16,
+} from "./projects/claude-5-things-reel/manifests";
 
 export { motionCompositionSchema, DEFAULT_MOTION_CONFIG } from "./studio";
 export type { MotionCompositionProps } from "./studio";
@@ -48,6 +59,50 @@ export const RemotionRoot: React.FC = () => {
         schema={CreatorReelSchema}
         defaultProps={creatorReelDefaultProps}
         calculateMetadata={calculateCreatorReelMetadata}
+      />
+      <Composition
+        id="MotionStudioV2-9x16"
+        component={MotionStudioV2}
+        durationInFrames={DEMO_MANIFEST_9X16.meta.durationFrames}
+        fps={DEMO_MANIFEST_9X16.meta.fps}
+        width={1080}
+        height={1920}
+        schema={SceneManifestSchema}
+        defaultProps={DEMO_MANIFEST_9X16}
+        calculateMetadata={calculateMotionStudioV2Metadata}
+      />
+      <Composition
+        id="MotionStudioV2-16x9"
+        component={MotionStudioV2}
+        durationInFrames={DEMO_MANIFEST_16X9.meta.durationFrames}
+        fps={DEMO_MANIFEST_16X9.meta.fps}
+        width={1920}
+        height={1080}
+        schema={SceneManifestSchema}
+        defaultProps={DEMO_MANIFEST_16X9}
+        calculateMetadata={calculateMotionStudioV2Metadata}
+      />
+      <Composition
+        id="Claude5ThingsReel-9x16"
+        component={MotionStudioV2}
+        durationInFrames={CLAUDE_REEL_MANIFEST_9X16.meta.durationFrames}
+        fps={CLAUDE_REEL_MANIFEST_9X16.meta.fps}
+        width={1080}
+        height={1920}
+        schema={SceneManifestSchema}
+        defaultProps={CLAUDE_REEL_MANIFEST_9X16}
+        calculateMetadata={calculateMotionStudioV2Metadata}
+      />
+      <Composition
+        id="Claude5ThingsReel-16x9"
+        component={MotionStudioV2}
+        durationInFrames={CLAUDE_REEL_MANIFEST_16X9.meta.durationFrames}
+        fps={CLAUDE_REEL_MANIFEST_16X9.meta.fps}
+        width={1920}
+        height={1080}
+        schema={SceneManifestSchema}
+        defaultProps={CLAUDE_REEL_MANIFEST_16X9}
+        calculateMetadata={calculateMotionStudioV2Metadata}
       />
     </>
   );

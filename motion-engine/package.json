@@ -36,7 +36,9 @@
     "profile": "node tools/studio-harness/profile-render.mjs",
     "mcp": "node tools/studio-harness/mcp-server.mjs",
     "pipeline:ingest": "..\\pipeline\\.venv\\Scripts\\python.exe ..\\pipeline\\ingest.py",
-    "pipeline:test": "..\\pipeline\\.venv\\Scripts\\python.exe -m pytest ..\\pipeline\\tests\\test_pipeline.py -v"
+    "pipeline:test": "..\\pipeline\\.venv\\Scripts\\python.exe -m pytest ..\\pipeline\\tests\\test_pipeline.py -v",
+    "v2:critic": "node tools/v2/ts-exec.mjs tools/v2/run-critic.ts",
+    "v2:test": "node tools/v2/ts-exec.mjs src/v2/critic/motionCritic.test.ts"
   },
   "allowScripts": {
     "esbuild": false

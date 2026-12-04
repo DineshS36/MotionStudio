@@ -1,0 +1,602 @@
+{
+  "schemaVersion": "2.0.0",
+  "meta": {
+    "projectId": "claude-5-things-reel-9x16",
+    "title": "5 Things to Make Claude Work in Your Project (9:16)",
+    "mode": "hybrid",
+    "aspectRatio": "9:16",
+    "platformTarget": "ig-reels",
+    "fps": 30,
+    "durationFrames": 990
+  },
+  "inputs": {
+    "telemetryPath": "ingest/claude-5-things-reel/studio_telemetry.json",
+    "masterVideoPath": "ingest/claude-5-things-reel/master_video.mp4",
+    "masterAudioPath": "ingest/claude-5-things-reel/master_voice.wav",
+    "ambientBedPath": "sfx/ambient-pulse-bed.wav",
+    "ambientBedVolume": 0.07
+  },
+  "theme": {
+    "preset": "cyber-obsidian"
+  },
+  "captions": {
+    "enabled": true,
+    "style": "kinetic-pop",
+    "maxWordsPerBeat": 4
+  },
+  "scenes": [
+    {
+      "id": "beat-1-hook-spotlight",
+      "startFrame": 0,
+      "endFrame": 90,
+      "background": {
+        "mode": "cyber-grid",
+        "blurPx": 14,
+        "vignette": 0.65
+      },
+      "camera": {
+        "motion": "punch-zoom",
+        "intensity": 1.0,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "hard-cut",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "riser-swoosh", "volume": 0.76 },
+        { "frameOffset": 6, "assetId": "impact-sub", "volume": 0.9 }
+      ],
+      "layers": [
+        {
+          "id": "hook-bg-reticle",
+          "skill": "fx-svg-diagram",
+          "zPlane": "BG_PLANE",
+          "placementIntent": "full-bleed",
+          "enterFrameOffset": 0,
+          "props": {
+            "kind": "custom-svg",
+            "direction": "horizontal",
+            "nodes": [],
+            "edges": [],
+            "chartData": [],
+            "customSvg": "<svg viewBox=\"0 0 1000 1000\" fill=\"none\"><circle cx=\"500\" cy=\"500\" r=\"360\" stroke=\"#00F0FF\" stroke-opacity=\"0.14\" stroke-width=\"2\" /><circle cx=\"500\" cy=\"500\" r=\"240\" stroke=\"#9D4EDD\" stroke-opacity=\"0.18\" stroke-width=\"1.5\" stroke-dasharray=\"12 10\" /><line x1=\"80\" y1=\"500\" x2=\"920\" y2=\"500\" stroke=\"#00F0FF\" stroke-opacity=\"0.1\" stroke-width=\"1.5\" /><line x1=\"500\" y1=\"80\" x2=\"500\" y2=\"920\" stroke=\"#00F0FF\" stroke-opacity=\"0.1\" stroke-width=\"1.5\" /><path d=\"M120 180 L120 120 L180 120\" stroke=\"#00FF9D\" stroke-opacity=\"0.35\" stroke-width=\"3\" /><path d=\"M820 120 L880 120 L880 180\" stroke=\"#00FF9D\" stroke-opacity=\"0.35\" stroke-width=\"3\" /><path d=\"M120 820 L120 880 L180 880\" stroke=\"#00FF9D\" stroke-opacity=\"0.35\" stroke-width=\"3\" /><path d=\"M820 880 L880 880 L880 820\" stroke=\"#00FF9D\" stroke-opacity=\"0.35\" stroke-width=\"3\" /></svg>"
+          }
+        },
+        {
+          "id": "hook-spotlight-headline",
+          "skill": "fx-spotlight-type",
+          "zPlane": "MID_PLANE",
+          "placementIntent": "bottom-stage",
+          "enterFrameOffset": 6,
+          "props": {
+            "eyebrow": "CLAUDE PROJECT CONTROL // PHASE 2",
+            "text": "5 THINGS TO\nUNLOCK CLAUDE",
+            "accentWords": ["5", "UNLOCK", "CLAUDE"],
+            "fontSize": 64,
+            "subtext": "MCP + Knowledge + Commands + Skills + Experience",
+            "align": "center",
+            "glow": true
+          }
+        },
+        {
+          "id": "hook-hud-timecode",
+          "skill": "fx-glass-widgets",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 12,
+          "exitFrameOffset": 50,
+          "props": {
+            "layout": "row",
+            "widgets": [
+              {
+                "label": "REC // TIMECODE",
+                "value": 33,
+                "prefix": "00:",
+                "suffix": "s",
+                "decimals": 0,
+                "delta": "HOOK LOCKED 0.20s",
+                "icon": "zap",
+                "accent": "#00F0FF"
+              },
+              {
+                "label": "SCENE ENGINE",
+                "value": 30,
+                "prefix": "",
+                "suffix": " FPS",
+                "decimals": 0,
+                "delta": "CFR 990 FRAMES",
+                "icon": "cpu",
+                "accent": "#00FF9D"
+              }
+            ]
+          }
+        },
+        {
+          "id": "hook-hud-stack-icons",
+          "skill": "fx-glass-widgets",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 50,
+          "props": {
+            "layout": "row",
+            "widgets": [
+              {
+                "label": "TIER 1 // MCP",
+                "value": 1,
+                "prefix": "#",
+                "suffix": " BRIDGE",
+                "decimals": 0,
+                "delta": "LIVE PROJECT CONTEXT",
+                "icon": "terminal",
+                "accent": "#00F0FF"
+              },
+              {
+                "label": "TIER 1 // SKILLS",
+                "value": 5,
+                "prefix": "",
+                "suffix": " MODULES",
+                "decimals": 0,
+                "delta": "AGENT WORKFLOW",
+                "icon": "layers",
+                "accent": "#9D4EDD"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "beat-2-kallaway-split",
+      "startFrame": 90,
+      "endFrame": 225,
+      "background": {
+        "mode": "original",
+        "blurPx": 0,
+        "vignette": 0.45
+      },
+      "camera": {
+        "motion": "whip-pan",
+        "intensity": 0.9,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "whip-left",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "whip-whoosh", "volume": 0.85 }
+      ],
+      "layers": [
+        {
+          "id": "split-aroll-callout",
+          "skill": "fx-kallaway-split",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 4,
+          "props": {
+            "topOrLeftLabel": "PROJECT CONTROL // A-ROLL SPLIT",
+            "visualKind": "metric",
+            "headline": "5 Things That Make\nClaude Work End-to-End",
+            "subheadline": "Native 9:16 vertical stack & 16:9 horizontal split",
+            "highlightLines": [],
+            "subjectLabel": "CORE STACK",
+            "metricValue": "5 PILLARS",
+            "metricDelta": "SAFE-ZONE LOCKED",
+            "showDividerPulse": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beat-3-code-focus",
+      "startFrame": 225,
+      "endFrame": 375,
+      "background": {
+        "mode": "studio-dark",
+        "blurPx": 12,
+        "vignette": 0.62
+      },
+      "camera": {
+        "motion": "slow-push",
+        "intensity": 0.95,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "zoom-through",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "wipe-shimmer", "volume": 0.82 }
+      ],
+      "layers": [
+        {
+          "id": "code-focus-part1",
+          "skill": "fx-code-focus",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "bottom-stage",
+          "enterFrameOffset": 4,
+          "exitFrameOffset": 80,
+          "props": {
+            "title": "claude.stack.ts",
+            "language": "typescript",
+            "code": "export const claudeStack = {\n  mcp: [\"repo\", \"video-knowledge\"],\n  commands: [\"/plan\", \"/verify\"],\n  skills: [\"domain-playbooks\"],\n  scripts: [\"run-checks.ts\"],\n};",
+            "highlightLines": [2, 3],
+            "dimUnfocused": true,
+            "typingReveal": false
+          }
+        },
+        {
+          "id": "code-focus-part2",
+          "skill": "fx-code-focus",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "bottom-stage",
+          "enterFrameOffset": 80,
+          "props": {
+            "title": "claude.stack.ts",
+            "language": "typescript",
+            "code": "export const claudeStack = {\n  mcp: [\"repo\", \"video-knowledge\"],\n  commands: [\"/plan\", \"/verify\"],\n  skills: [\"domain-playbooks\"],\n  scripts: [\"run-checks.ts\"],\n};",
+            "highlightLines": [4, 5],
+            "dimUnfocused": true,
+            "typingReveal": false
+          }
+        },
+        {
+          "id": "code-hud-telemetry",
+          "skill": "fx-glass-widgets",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 42,
+          "exitFrameOffset": 108,
+          "props": {
+            "layout": "row",
+            "widgets": [
+              {
+                "label": "CONFIG MODULES",
+                "value": 5,
+                "prefix": "",
+                "suffix": " ACTIVE",
+                "decimals": 0,
+                "delta": "FOCUS LINES 2-3 -> 4-5",
+                "icon": "code",
+                "accent": "#00F0FF"
+              },
+              {
+                "label": "HUD CLEARANCE",
+                "value": 0,
+                "prefix": "",
+                "suffix": " OVERLAP",
+                "decimals": 0,
+                "delta": "CODE UNOBSTRUCTED",
+                "icon": "check",
+                "accent": "#00FF9D"
+              }
+            ]
+          }
+        },
+        {
+          "id": "code-mid-callout",
+          "skill": "fx-spotlight-type",
+          "zPlane": "MID_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 108,
+          "props": {
+            "eyebrow": "ARCHITECTURE BREAKDOWN",
+            "text": "5 SIMPLE BUILDING BLOCKS",
+            "accentWords": ["5", "BUILDING", "BLOCKS"],
+            "fontSize": 48,
+            "align": "center",
+            "glow": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "beat-4-svg-3tier-stress",
+      "startFrame": 375,
+      "endFrame": 540,
+      "background": {
+        "mode": "cyber-grid",
+        "blurPx": 14,
+        "vignette": 0.65
+      },
+      "camera": {
+        "motion": "slow-push",
+        "intensity": 1.0,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "whip-left",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "whip-whoosh", "volume": 0.84 }
+      ],
+      "layers": [
+        {
+          "id": "svg-tier3-bridge-motif",
+          "skill": "fx-svg-diagram",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 4,
+          "props": {
+            "title": "TIER 3 SANITIZED MOTIF // MCP KNOWLEDGE BRIDGE",
+            "kind": "custom-svg",
+            "direction": "horizontal",
+            "nodes": [],
+            "edges": [],
+            "chartData": [],
+            "customSvg": "<svg viewBox=\"0 0 640 160\" fill=\"none\"><rect x=\"18\" y=\"34\" width=\"156\" height=\"92\" rx=\"14\" fill=\"#0F141F\" stroke=\"#9D4EDD\" stroke-width=\"2.5\" /><rect x=\"242\" y=\"24\" width=\"156\" height=\"112\" rx=\"18\" fill=\"#0F141F\" stroke=\"#00F0FF\" stroke-width=\"2.5\" /><rect x=\"466\" y=\"34\" width=\"156\" height=\"92\" rx=\"14\" fill=\"#0F141F\" stroke=\"#00FF9D\" stroke-width=\"2.5\" /><path d=\"M174 80 C206 80, 210 80, 242 80\" stroke=\"#00F0FF\" stroke-width=\"3\" stroke-dasharray=\"6 5\" /><path d=\"M398 80 C430 80, 434 80, 466 80\" stroke=\"#00FF9D\" stroke-width=\"3\" stroke-dasharray=\"6 5\" /><circle cx=\"320\" cy=\"80\" r=\"28\" stroke=\"#00F0FF\" stroke-opacity=\"0.6\" stroke-width=\"2\" /><circle cx=\"320\" cy=\"80\" r=\"10\" fill=\"#00FF9D\" /><circle cx=\"174\" cy=\"80\" r=\"5\" fill=\"#9D4EDD\" /><circle cx=\"466\" cy=\"80\" r=\"5\" fill=\"#00FF9D\" /><text x=\"96\" y=\"76\" text-anchor=\"middle\" fill=\"#F8FAFC\" font-size=\"15\" font-weight=\"700\">VIDEOS</text><text x=\"96\" y=\"98\" text-anchor=\"middle\" fill=\"#94A3B8\" font-size=\"11\">RAW CONTEXT</text><text x=\"320\" y=\"130\" text-anchor=\"middle\" fill=\"#00F0FF\" font-size=\"12\" font-weight=\"700\">MCP BRIDGE</text><text x=\"544\" y=\"76\" text-anchor=\"middle\" fill=\"#F8FAFC\" font-size=\"15\" font-weight=\"700\">CLAUDE</text><text x=\"544\" y=\"98\" text-anchor=\"middle\" fill=\"#00FF9D\" font-size=\"11\">ACTUAL DATA</text></svg>"
+          }
+        },
+        {
+          "id": "svg-tier1-tier2-dag",
+          "skill": "fx-svg-diagram",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "bottom-stage",
+          "enterFrameOffset": 38,
+          "props": {
+            "title": "TIER 1 + TIER 2 // MCP KNOWLEDGE DAG",
+            "kind": "dag",
+            "direction": "horizontal",
+            "nodes": [
+              {
+                "id": "videos",
+                "label": "Video Feeds",
+                "sublabel": "Frames + Speech",
+                "icon": "layers",
+                "accent": "#9D4EDD"
+              },
+              {
+                "id": "mcp",
+                "label": "MCP Server",
+                "sublabel": "Tools + Context",
+                "icon": "terminal",
+                "accent": "#00F0FF"
+              },
+              {
+                "id": "knowledge",
+                "label": "Claude Core",
+                "sublabel": "Grounded Output",
+                "icon": "spark",
+                "accent": "#00FF9D"
+              }
+            ],
+            "edges": [
+              {
+                "from": "videos",
+                "to": "mcp",
+                "label": "extract",
+                "animatedPacket": true
+              },
+              {
+                "from": "mcp",
+                "to": "knowledge",
+                "label": "knowledge",
+                "animatedPacket": true
+              }
+            ],
+            "chartData": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "beat-5-ui-showcase",
+      "startFrame": 540,
+      "endFrame": 690,
+      "background": {
+        "mode": "blur-bokeh",
+        "blurPx": 16,
+        "vignette": 0.65
+      },
+      "camera": {
+        "motion": "tilt-25d",
+        "intensity": 0.85,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "zoom-through",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "impact-sub", "volume": 0.86 },
+        { "frameOffset": 46, "assetId": "ui-pop", "volume": 0.88 }
+      ],
+      "layers": [
+        {
+          "id": "ui-showcase-claude-console",
+          "skill": "fx-ui-showcase",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "center-stage",
+          "enterFrameOffset": 4,
+          "props": {
+            "windowTitle": "Claude Project Control",
+            "urlOrPath": "mcp://claude.local/knowledge",
+            "cursorStart": { "x": 0.22, "y": 0.78 },
+            "cursorTarget": { "x": 0.72, "y": 0.34 },
+            "clickFrameOffset": 42,
+            "toastMessage": "KNOWLEDGE + SKILLS LOADED",
+            "items": [
+              {
+                "title": "01 // VIDEO_KNOWLEDGE",
+                "meta": "Extract domain context directly via MCP",
+                "status": "SYNCED",
+                "active": true
+              },
+              {
+                "title": "02 // SLASH_COMMANDS",
+                "meta": "Trigger repeatable engineering workflows",
+                "status": "READY",
+                "active": false
+              },
+              {
+                "title": "03 // AGENT_SKILLS",
+                "meta": "Load specialized playbooks on demand",
+                "status": "READY",
+                "active": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "beat-6-bento-grid",
+      "startFrame": 690,
+      "endFrame": 840,
+      "background": {
+        "mode": "cyber-grid",
+        "blurPx": 14,
+        "vignette": 0.62
+      },
+      "camera": {
+        "motion": "slow-push",
+        "intensity": 0.9,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "whip-left",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "whip-whoosh", "volume": 0.84 }
+      ],
+      "layers": [
+        {
+          "id": "bento-execution-stack",
+          "skill": "fx-bento-grid",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "center-stage",
+          "enterFrameOffset": 4,
+          "props": {
+            "title": "CLAUDE EXECUTION ARCHITECTURE",
+            "columns": 3,
+            "cards": [
+              {
+                "title": "MCP SERVERS",
+                "value": "LIVE DATA",
+                "subtitle": "Connects Claude to repos, tools & video knowledge",
+                "icon": "terminal",
+                "badge": "01",
+                "accent": "#00F0FF",
+                "span": 2
+              },
+              {
+                "title": "COMMANDS",
+                "value": "/RUN",
+                "subtitle": "Repeatable actions",
+                "icon": "code",
+                "badge": "02",
+                "accent": "#00FF9D",
+                "span": 1
+              },
+              {
+                "title": "SKILLS",
+                "value": "MODULAR",
+                "subtitle": "Playbooks on demand",
+                "icon": "layers",
+                "badge": "03",
+                "accent": "#9D4EDD",
+                "span": 1
+              },
+              {
+                "title": "SCRIPTS & EXPERIENCE",
+                "value": "COMPOUNDING",
+                "subtitle": "Deterministic scripts capture experience across every run",
+                "icon": "workflow",
+                "badge": "04",
+                "accent": "#00F0FF",
+                "span": 2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "beat-7-outro-glass-cta",
+      "startFrame": 840,
+      "endFrame": 990,
+      "background": {
+        "mode": "blur-bokeh",
+        "blurPx": 14,
+        "vignette": 0.68
+      },
+      "camera": {
+        "motion": "punch-zoom",
+        "intensity": 0.75,
+        "reactToAudioEnergy": true
+      },
+      "transitionIn": "whip-left",
+      "sfxCues": [
+        { "frameOffset": 0, "assetId": "riser-swoosh", "volume": 0.76 }
+      ],
+      "layers": [
+        {
+          "id": "outro-glass-widgets-a",
+          "skill": "fx-glass-widgets",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "bottom-stage",
+          "enterFrameOffset": 4,
+          "exitFrameOffset": 102,
+          "props": {
+            "layout": "row",
+            "widgets": [
+              {
+                "label": "CLAUDE STACK",
+                "value": 5,
+                "prefix": "",
+                "suffix": " TOOLS",
+                "decimals": 0,
+                "delta": "MCP + CMD + SKILLS",
+                "icon": "layers",
+                "accent": "#00F0FF"
+              },
+              {
+                "label": "SAFE-ZONE LOCK",
+                "value": 100,
+                "prefix": "",
+                "suffix": "%",
+                "decimals": 0,
+                "delta": "RAIL & UI CLEAR",
+                "icon": "shield",
+                "accent": "#00FF9D"
+              }
+            ]
+          }
+        },
+        {
+          "id": "outro-cta-spotlight",
+          "skill": "fx-spotlight-type",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "top-stage",
+          "enterFrameOffset": 52,
+          "props": {
+            "eyebrow": "NEW AI SYSTEMS BREAKDOWNS",
+            "text": "FOLLOW &\nSUBSCRIBE",
+            "accentWords": ["FOLLOW", "SUBSCRIBE"],
+            "fontSize": 54,
+            "subtext": "Build production AI workflows every week",
+            "align": "center",
+            "glow": true
+          }
+        },
+        {
+          "id": "outro-glass-widgets-b",
+          "skill": "fx-glass-widgets",
+          "zPlane": "HUD_PLANE",
+          "placementIntent": "bottom-stage",
+          "enterFrameOffset": 102,
+          "props": {
+            "layout": "row",
+            "widgets": [
+              {
+                "label": "NEW VIDEOS",
+                "value": 1,
+                "prefix": "+",
+                "suffix": " / WK",
+                "decimals": 0,
+                "delta": "FOLLOW FOR MORE",
+                "icon": "spark",
+                "accent": "#00FF9D"
+              },
+              {
+                "label": "CRITIC GATES",
+                "value": 6,
+                "prefix": "",
+                "suffix": "/6 PASS",
+                "decimals": 0,
+                "delta": "ZERO COLLISIONS",
+                "icon": "check",
+                "accent": "#00F0FF"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
