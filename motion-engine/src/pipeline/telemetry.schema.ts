@@ -18,7 +18,7 @@ export const TelemetrySourceSchema = z.object({
 
 export const TelemetryCutConfigSchema = z.object({
   mode: z.enum(["talking-head", "voiceover"]),
-  denoise: z.enum(["auto", "deepfilter", "ffmpeg", "off"]),
+  denoise: z.enum(["auto", "onnx", "deepfilter", "ffmpeg", "off"]),
   cutSilence: z.boolean(),
   cutFillers: z.boolean(),
   maxPauseMs: z.number().int().min(0),

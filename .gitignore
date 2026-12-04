@@ -45,4 +45,6 @@ __pycache__/
 **/.pytest_cache/
 *.egg-info/
 pipeline/tests/.tmp/
+pipeline/models/*.onnx
+pipeline/models/*.tmp
 motion-engine/public/ingest/

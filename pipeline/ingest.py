@@ -115,9 +115,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--denoise",
-        choices=["auto", "deepfilter", "ffmpeg", "off"],
+        choices=["auto", "onnx", "ffmpeg", "off", "deepfilter"],
         default="auto",
         help="Vocal denoise engine (default: auto).",
+    )
+    parser.add_argument(
+        "--denoise-mix",
+        type=float,
+        default=0.88,
+        help="Wet/dry neural denoise blend ratio in [0.0, 1.0] (default: 0.88).",
+    )
+    parser.add_argument(
+        "--onnx-model",
+        type=str,
+        default="dpdfnet2-48k",
+        help="ONNX speech enhancement model alias (dpdfnet2-48k, gtcrn) or path to .onnx file.",
     )
     parser.add_argument(
         "--cut-silence",
@@ -184,6 +196,8 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("Timing parameters (--max-pause-ms, --pad-*-ms, --crossfade-ms) must be >= 0.")
     if args.max_caption_words < 1:
         raise ValueError("--max-caption-words must be >= 1.")
+    if not (0.0 <= args.denoise_mix <= 1.0):
+        raise ValueError(f"--denoise-mix must be in [0.0, 1.0], got {args.denoise_mix}")
     if not (-36.0 <= args.target_lufs <= -5.0):
         raise ValueError(f"--target-lufs out of safe broadcast range (-36..-5): {args.target_lufs}")
 
@@ -234,6 +248,8 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
             raw_48k_wav,
             clean_voice_wav,
             denoise_mode=args.denoise,
+            denoise_mix=args.denoise_mix,
+            onnx_model=args.onnx_model,
             target_lufs=args.target_lufs,
             work_dir=work_dir,
         )

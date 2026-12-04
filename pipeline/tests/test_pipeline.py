@@ -19,7 +19,17 @@ ENGINE_DIR = REPO_ROOT / "motion-engine"
 if str(PIPELINE_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINE_DIR))
 
-from audio_dsp import measure_loudness, probe_duration_ms, run_ffmpeg, run_ffprobe  # noqa: E402
+from audio_dsp import (  # noqa: E402
+    align_and_blend_wet_dry,
+    apply_denoise,
+    is_onnx_denoiser_ready,
+    master_audio,
+    measure_loudness,
+    probe_duration_ms,
+    read_pcm16_mono_wav,
+    run_ffmpeg,
+    run_ffprobe,
+)
 from ingest import build_parser, run_ingest  # noqa: E402
 from smart_cut import RawWord, build_edit_decision_list  # noqa: E402
 from telemetry import build_caption_chunks, remap_words_post_cut  # noqa: E402
@@ -462,3 +472,152 @@ def test_spoken_speech_whisper_words_and_captions(tmp_path: Path) -> None:
     assert zod_res["ok"] is True
     assert zod_res["activeWordId"] == 0
     assert zod_res["activeCaptionId"] == 0
+
+
+def _rms_db(samples: np.ndarray) -> float:
+    rms = float(np.sqrt(np.mean(np.square(samples.astype(np.float64)))))
+    return 20.0 * float(np.log10(max(rms, 1e-9)))
+
+
+def test_wet_dry_alignment_and_noise_floor_attenuation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify wet/dry exact sample alignment, missing-model fallback, and pause noise-floor SNR improvement."""
+    sr = 48000
+    rng = np.random.default_rng(42)
+
+    # 1. Exact sample-length alignment & clamping on shorter/longer/equal wet arrays
+    dry_vec = np.linspace(-0.5, 0.5, 1000, dtype=np.float32)
+    wet_short = np.full(880, 0.25, dtype=np.float32)
+    wet_long = np.full(1250, 2.5, dtype=np.float32)
+
+    out_short = align_and_blend_wet_dry(dry_vec, wet_short, denoise_mix=0.88)
+    out_long = align_and_blend_wet_dry(dry_vec, wet_long, denoise_mix=0.88)
+    out_dry_only = align_and_blend_wet_dry(dry_vec, wet_short, denoise_mix=0.0)
+
+    assert out_short.shape == dry_vec.shape
+    assert out_long.shape == dry_vec.shape
+    assert float(np.max(np.abs(out_long))) <= 1.0
+    assert np.allclose(out_dry_only, dry_vec, atol=1e-6)
+
+    # 2. Construct deterministic synthetic speech burst + steady broadband fan noise (-44 dBFS)
+    pause_a = rng.normal(0.0, 0.006, int(0.8 * sr)).astype(np.float32)
+    pause_b = rng.normal(0.0, 0.006, int(0.8 * sr)).astype(np.float32)
+    speech_mid = _synthesize_speech_like_burst(1.0, sample_rate=sr, amplitude=0.22)
+    noise_mid = rng.normal(0.0, 0.006, speech_mid.size).astype(np.float32)
+    noisy_clip = np.concatenate([pause_a, np.clip(speech_mid + noise_mid, -0.98, 0.98), pause_b])
+    noisy_wav = _write_pcm16_wav(tmp_path / "noisy_speech.wav", noisy_clip, sample_rate=sr)
+
+    raw_samples, raw_sr = read_pcm16_mono_wav(noisy_wav)
+    assert raw_sr == sr
+    pause_slice = slice(int(0.15 * sr), int(0.65 * sr))
+    speech_slice = slice(int(0.95 * sr), int(1.65 * sr))
+    raw_snr_db = _rms_db(raw_samples[speech_slice]) - _rms_db(raw_samples[pause_slice])
+
+    # 3. Missing ONNX weights: auto falls back cleanly offline; explicit onnx raises clear error
+    missing_model = tmp_path / "nonexistent_dpdfnet2_48khz_hr.onnx"
+    fallback_wav = tmp_path / "fallback_denoised.wav"
+    assert apply_denoise(noisy_wav, fallback_wav, mode="auto", onnx_model=str(missing_model)) == "ffmpeg-afftdn"
+    fb_samples, _ = read_pcm16_mono_wav(fallback_wav)
+    assert fb_samples.size == raw_samples.size
+
+    with pytest.raises(RuntimeError, match="download_models.py"):
+        apply_denoise(noisy_wav, tmp_path / "should_fail.wav", mode="onnx", onnx_model=str(missing_model))
+
+    # 4. Verify FFmpeg anti-pump agate + mastering chain preserves sample duration and improves pause SNR
+    ffmpeg_mastered = tmp_path / "mastered_ffmpeg.wav"
+    stats_ff = master_audio(noisy_wav, ffmpeg_mastered, denoise_mode="ffmpeg", work_dir=tmp_path / "w_ff")
+    assert stats_ff.denoise_engine == "ffmpeg-afftdn"
+    ff_samples, _ = read_pcm16_mono_wav(ffmpeg_mastered)
+    assert abs(ff_samples.size - raw_samples.size) <= int(sr / 30)
+    ff_snr_db = _rms_db(ff_samples[speech_slice]) - _rms_db(ff_samples[pause_slice])
+    assert ff_snr_db > raw_snr_db + 6.0, f"Expected >=6 dB pause SNR gain, got raw={raw_snr_db:.2f}, ff={ff_snr_db:.2f}"
+
+    # 5. Offline sherpa-onnx API wiring + wet/dry alignment test (always runs offline via stub)
+    import types
+
+    dummy_onnx = tmp_path / "dpdfnet2_48khz_hr.onnx"
+    dummy_onnx.write_bytes(b"stub-onnx")
+
+    class _StubDpdfNetCfg:
+        def __init__(self, model: str = "", attenuation_limit_db: float = 0.0) -> None:
+            self.model = model
+            self.attenuation_limit_db = attenuation_limit_db
+
+    class _StubGtcrnCfg:
+        def __init__(self, model: str = "") -> None:
+            self.model = model
+
+    class _StubModelCfg:
+        def __init__(self, dpdfnet=None, gtcrn=None, num_threads: int = 1, debug: bool = False, provider: str = "cpu") -> None:
+            self.dpdfnet = dpdfnet
+            self.gtcrn = gtcrn
+            self.num_threads = num_threads
+            self.debug = debug
+            self.provider = provider
+
+    class _StubCfg:
+        def __init__(self, model) -> None:
+            self.model = model
+
+        def validate(self) -> bool:
+            return Path(self.model.dpdfnet.model).is_file()
+
+    class _StubDenoised:
+        def __init__(self, samples: np.ndarray, sample_rate: int) -> None:
+            self.samples = samples
+            self.sample_rate = sample_rate
+
+    class _StubDenoiser:
+        def __init__(self, cfg) -> None:
+            self.cfg = cfg
+            self.sample_rate = 48000
+
+        def run(self, samples: np.ndarray, sample_rate: int) -> _StubDenoised:
+            assert sample_rate == 48000
+            # Simulate neural fan-noise suppression while preserving speech burst (trimmed by 64 samples to test alignment)
+            clean_est = np.concatenate(
+                [
+                    np.zeros(int(0.8 * sr), dtype=np.float32),
+                    speech_mid,
+                    np.zeros(int(0.8 * sr), dtype=np.float32),
+                ]
+            )[:-64]
+            return _StubDenoised(clean_est, 48000)
+
+    stub_mod = types.ModuleType("sherpa_onnx")
+    stub_mod.OfflineSpeechDenoiserDpdfNetModelConfig = _StubDpdfNetCfg
+    stub_mod.OfflineSpeechDenoiserGtcrnModelConfig = _StubGtcrnCfg
+    stub_mod.OfflineSpeechDenoiserModelConfig = _StubModelCfg
+    stub_mod.OfflineSpeechDenoiserConfig = _StubCfg
+    stub_mod.OfflineSpeechDenoiser = _StubDenoiser
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "sherpa_onnx", stub_mod)
+        out_stub = tmp_path / "denoised_stub.wav"
+        engine = apply_denoise(
+            noisy_wav,
+            out_stub,
+            mode="onnx",
+            denoise_mix=0.88,
+            onnx_model=str(dummy_onnx),
+        )
+        assert engine == "sherpa-onnx-dpdfnet2-48k"
+        stub_samples, _ = read_pcm16_mono_wav(out_stub)
+        assert stub_samples.size == raw_samples.size
+        stub_snr_db = _rms_db(stub_samples[speech_slice]) - _rms_db(stub_samples[pause_slice])
+        assert stub_snr_db > raw_snr_db + 12.0
+
+    # 6. If real ONNX weights are cached locally, also verify live DPDFNet2 inference end-to-end
+    if is_onnx_denoiser_ready("dpdfnet2-48k"):
+        onnx_mastered = tmp_path / "mastered_onnx_real.wav"
+        stats_onnx = master_audio(
+            noisy_wav,
+            onnx_mastered,
+            denoise_mode="onnx",
+            denoise_mix=0.88,
+            onnx_model="dpdfnet2-48k",
+            work_dir=tmp_path / "w_onnx",
+        )
+        assert stats_onnx.denoise_engine == "sherpa-onnx-dpdfnet2-48k"
+        onnx_samples, _ = read_pcm16_mono_wav(onnx_mastered)
+        assert abs(onnx_samples.size - raw_samples.size) <= int(sr / 30)
+        onnx_snr_db = _rms_db(onnx_samples[speech_slice]) - _rms_db(onnx_samples[pause_slice])
+        assert onnx_snr_db > raw_snr_db + 10.0, f"Expected >=10 dB ONNX pause SNR gain, got {onnx_snr_db:.2f}"

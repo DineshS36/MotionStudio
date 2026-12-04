@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 import math
 import re
 import shutil
 import subprocess
+import sys
+import time
+import wave
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional
+
+import numpy as np
+
+try:
+    from .download_models import MODELS_DIR, ONNX_MODEL_REGISTRY, supports_dpdfnet
+except ImportError:
+    from download_models import MODELS_DIR, ONNX_MODEL_REGISTRY, supports_dpdfnet
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -34,6 +47,7 @@ class AudioMasterStats:
     pre_lufs: float
     post_lufs: float
     true_peak_db: float
+    denoise_elapsed_sec: float = 0.0
 
 
 def run_ffmpeg(args: list[str], *, capture: bool = True) -> subprocess.CompletedProcess[str]:
@@ -182,6 +196,177 @@ def downsample_wav(input_wav: Path, out_wav: Path, sample_rate: int = 16000) -> 
     return extract_mono_wav(input_wav, out_wav, sample_rate=sample_rate)
 
 
+def read_pcm16_mono_wav(wav_path: Path) -> tuple[np.ndarray, int]:
+    """Read 16-bit PCM WAV as mono float32 samples in [-1.0, 1.0] and sample rate."""
+    with wave.open(str(wav_path), "rb") as wf:
+        channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sample_rate = wf.getframerate()
+        nframes = wf.getnframes()
+        raw_bytes = wf.readframes(nframes)
+    if sampwidth != 2:
+        raise ValueError(f"Expected 16-bit PCM WAV, got {sampwidth * 8}-bit: {wav_path}")
+    samples = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    return samples, sample_rate
+
+
+def write_pcm16_mono_wav(wav_path: Path, samples: np.ndarray, sample_rate: int = 48000) -> Path:
+    """Write mono float32 samples safely clipped to [-1.0, 1.0] as 16-bit PCM WAV."""
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    clipped = np.clip(np.asarray(samples, dtype=np.float32).reshape(-1), -1.0, 1.0)
+    pcm = np.round(clipped * 32767.0).astype(np.int16)
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm.tobytes())
+    return wav_path
+
+
+def is_sherpa_onnx_available() -> bool:
+    """Return True if sherpa_onnx speech denoiser bindings load cleanly."""
+    try:
+        sherpa_onnx = importlib.import_module("sherpa_onnx")
+        return (
+            hasattr(sherpa_onnx, "OfflineSpeechDenoiser")
+            and hasattr(sherpa_onnx, "OfflineSpeechDenoiserConfig")
+            and hasattr(sherpa_onnx, "OfflineSpeechDenoiserModelConfig")
+        )
+    except Exception:
+        return False
+
+
+def resolve_onnx_model_spec(onnx_model: str = "dpdfnet2-48k") -> tuple[str, Path]:
+    """Resolve model alias or custom .onnx path to (backend_kind, model_path)."""
+    raw = (onnx_model or "dpdfnet2-48k").strip()
+    norm = raw.lower()
+    if norm in {"", "auto", "dpdfnet2-48k"}:
+        if supports_dpdfnet():
+            return "dpdfnet2-48k", MODELS_DIR / ONNX_MODEL_REGISTRY["dpdfnet2-48k"].filename
+        return "gtcrn", MODELS_DIR / ONNX_MODEL_REGISTRY["gtcrn"].filename
+    if norm == "gtcrn":
+        return "gtcrn", MODELS_DIR / ONNX_MODEL_REGISTRY["gtcrn"].filename
+
+    custom_path = Path(raw).expanduser()
+    if "gtcrn" in custom_path.name.lower() or not supports_dpdfnet():
+        return "gtcrn", custom_path
+    return "dpdfnet2-48k", custom_path
+
+
+def is_onnx_denoiser_ready(onnx_model: str = "dpdfnet2-48k") -> bool:
+    """Return True when sherpa_onnx is importable and the resolved ONNX weights exist."""
+    if not is_sherpa_onnx_available():
+        return False
+    _, model_path = resolve_onnx_model_spec(onnx_model)
+    return model_path.is_file()
+
+
+def align_and_blend_wet_dry(
+    dry: np.ndarray,
+    wet: np.ndarray,
+    *,
+    denoise_mix: float = 0.88,
+) -> np.ndarray:
+    """Align wet denoiser samples to exact dry sample count and compute wet/dry blend."""
+    if not (0.0 <= denoise_mix <= 1.0):
+        raise ValueError(f"denoise_mix must be in [0.0, 1.0], got {denoise_mix}")
+    dry_f32 = np.asarray(dry, dtype=np.float32).reshape(-1)
+    target_len = dry_f32.size
+    if target_len == 0:
+        return np.zeros(0, dtype=np.float32)
+
+    wet_f32 = np.asarray(wet, dtype=np.float32).reshape(-1)
+    if wet_f32.size < target_len:
+        wet_aligned = np.pad(wet_f32, (0, target_len - wet_f32.size), mode="constant")
+    elif wet_f32.size > target_len:
+        wet_aligned = wet_f32[:target_len]
+    else:
+        wet_aligned = wet_f32
+
+    blended = (denoise_mix * wet_aligned) + ((1.0 - denoise_mix) * dry_f32)
+    return np.clip(blended, -1.0, 1.0).astype(np.float32)
+
+
+def _create_sherpa_denoiser(model_kind: str, model_path: Path, *, num_threads: int = 4):
+    sherpa_onnx = importlib.import_module("sherpa_onnx")
+    if model_kind == "dpdfnet2-48k":
+        model_cfg = sherpa_onnx.OfflineSpeechDenoiserModelConfig(
+            dpdfnet=sherpa_onnx.OfflineSpeechDenoiserDpdfNetModelConfig(
+                model=str(model_path),
+                attenuation_limit_db=0.0,
+            ),
+            num_threads=num_threads,
+            debug=False,
+            provider="cpu",
+        )
+    elif model_kind == "gtcrn":
+        model_cfg = sherpa_onnx.OfflineSpeechDenoiserModelConfig(
+            gtcrn=sherpa_onnx.OfflineSpeechDenoiserGtcrnModelConfig(
+                model=str(model_path),
+            ),
+            num_threads=num_threads,
+            debug=False,
+            provider="cpu",
+        )
+    else:
+        raise ValueError(f"Unsupported ONNX model kind: {model_kind}")
+
+    cfg = sherpa_onnx.OfflineSpeechDenoiserConfig(model=model_cfg)
+    if not cfg.validate():
+        raise RuntimeError(f"Invalid sherpa-onnx OfflineSpeechDenoiserConfig for {model_path}")
+    return sherpa_onnx.OfflineSpeechDenoiser(cfg)
+
+
+def _run_onnx_denoise(
+    in_wav: Path,
+    out_wav: Path,
+    *,
+    denoise_mix: float = 0.88,
+    onnx_model: str = "dpdfnet2-48k",
+    num_threads: int = 4,
+) -> str:
+    model_kind, model_path = resolve_onnx_model_spec(onnx_model)
+    if not model_path.is_file():
+        raise RuntimeError(
+            f"ONNX speech enhancement weights missing at {model_path}. "
+            "Run 'python pipeline/download_models.py' to download them."
+        )
+
+    dry, dry_sr = read_pcm16_mono_wav(in_wav)
+    backend_name = f"sherpa-onnx-{model_kind}"
+    if dry.size == 0:
+        write_pcm16_mono_wav(out_wav, dry, sample_rate=dry_sr)
+        return backend_name
+
+    denoiser = _create_sherpa_denoiser(model_kind, model_path, num_threads=num_threads)
+    model_sr = int(denoiser.sample_rate)
+
+    if model_sr == dry_sr:
+        denoised = denoiser.run(dry, dry_sr)
+        wet = np.asarray(denoised.samples, dtype=np.float32)
+    else:
+        tmp_in = out_wav.with_name(f"_tmp_onnx_in_{model_sr}.wav")
+        tmp_wet = out_wav.with_name(f"_tmp_onnx_wet_{model_sr}.wav")
+        tmp_restored = out_wav.with_name(f"_tmp_onnx_restored_{dry_sr}.wav")
+        try:
+            extract_mono_wav(in_wav, tmp_in, sample_rate=model_sr)
+            resampled_dry, _ = read_pcm16_mono_wav(tmp_in)
+            denoised = denoiser.run(resampled_dry, model_sr)
+            write_pcm16_mono_wav(tmp_wet, np.asarray(denoised.samples, dtype=np.float32), sample_rate=model_sr)
+            extract_mono_wav(tmp_wet, tmp_restored, sample_rate=dry_sr)
+            wet, _ = read_pcm16_mono_wav(tmp_restored)
+        finally:
+            tmp_in.unlink(missing_ok=True)
+            tmp_wet.unlink(missing_ok=True)
+            tmp_restored.unlink(missing_ok=True)
+
+    blended = align_and_blend_wet_dry(dry, wet, denoise_mix=denoise_mix)
+    write_pcm16_mono_wav(out_wav, blended, sample_rate=dry_sr)
+    return backend_name
+
+
 def is_deepfilter_available() -> bool:
     """Check whether DeepFilterNet3 and its PyTorch/torchaudio runtime load cleanly."""
     try:
@@ -205,8 +390,18 @@ def _run_deepfilter(in_wav: Path, out_wav: Path) -> None:
     tmp_df.unlink(missing_ok=True)
 
 
-def apply_denoise(in_wav: Path, out_wav: Path, mode: str = "auto") -> str:
-    """Apply neural DeepFilterNet3 or FFmpeg studio denoise chain, returning active engine name."""
+def apply_denoise(
+    in_wav: Path,
+    out_wav: Path,
+    mode: str = "auto",
+    *,
+    denoise_mix: float = 0.88,
+    onnx_model: str = "dpdfnet2-48k",
+) -> str:
+    """Apply pure-ONNX neural enhancement, legacy DeepFilterNet3, or FFmpeg denoise."""
+    if not (0.0 <= denoise_mix <= 1.0):
+        raise ValueError(f"denoise_mix must be in [0.0, 1.0], got {denoise_mix}")
+
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     normalized_mode = mode.lower().strip()
 
@@ -214,21 +409,63 @@ def apply_denoise(in_wav: Path, out_wav: Path, mode: str = "auto") -> str:
         shutil.copy2(in_wav, out_wav)
         return "off"
 
-    if normalized_mode == "deepfilter":
-        if not is_deepfilter_available():
+    if normalized_mode == "onnx":
+        if not is_sherpa_onnx_available():
             raise RuntimeError(
-                "Denoise mode 'deepfilter' requested, but DeepFilterNet3 (df + torch + torchaudio) "
-                "is not available in this Python environment. Use '--denoise auto' or '--denoise ffmpeg'."
+                "Denoise mode 'onnx' requested, but sherpa-onnx is not installed in this environment."
             )
-        _run_deepfilter(in_wav, out_wav)
-        return "deepfilter3"
+        return _run_onnx_denoise(
+            in_wav,
+            out_wav,
+            denoise_mix=denoise_mix,
+            onnx_model=onnx_model,
+        )
 
-    if normalized_mode == "auto" and is_deepfilter_available():
-        try:
+    if normalized_mode == "deepfilter":
+        if is_deepfilter_available():
             _run_deepfilter(in_wav, out_wav)
             return "deepfilter3"
-        except Exception:
-            pass
+        if is_onnx_denoiser_ready(onnx_model):
+            return _run_onnx_denoise(
+                in_wav,
+                out_wav,
+                denoise_mix=denoise_mix,
+                onnx_model=onnx_model,
+            )
+        raise RuntimeError(
+            "Denoise mode 'deepfilter' requested, but neither DeepFilterNet3 nor ONNX weights are available. "
+            "Run 'python pipeline/download_models.py' or use '--denoise auto'."
+        )
+
+    if normalized_mode == "auto":
+        if is_sherpa_onnx_available():
+            _, model_path = resolve_onnx_model_spec(onnx_model)
+            if model_path.is_file():
+                try:
+                    return _run_onnx_denoise(
+                        in_wav,
+                        out_wav,
+                        denoise_mix=denoise_mix,
+                        onnx_model=onnx_model,
+                    )
+                except Exception as exc:
+                    msg = f"ONNX speech enhancement failed ({exc}); falling back to ffmpeg-afftdn."
+                    logger.warning(msg)
+                    print(f"[audio_dsp] {msg}", file=sys.stderr)
+            else:
+                msg = (
+                    f"ONNX weights missing at {model_path}. Run pipeline/download_models.py "
+                    "to enable neural denoising; falling back to ffmpeg-afftdn."
+                )
+                logger.info(msg)
+                print(f"[audio_dsp] {msg}", file=sys.stderr)
+
+        if is_deepfilter_available():
+            try:
+                _run_deepfilter(in_wav, out_wav)
+                return "deepfilter3"
+            except Exception:
+                pass
 
     if normalized_mode not in {"auto", "ffmpeg"}:
         raise ValueError(f"Unsupported denoise mode: {mode}")
@@ -296,10 +533,12 @@ def master_audio(
     out_clean_voice_wav: Path,
     *,
     denoise_mode: str = "auto",
+    denoise_mix: float = 0.88,
+    onnx_model: str = "dpdfnet2-48k",
     target_lufs: float = -14.0,
     work_dir: Optional[Path] = None,
 ) -> AudioMasterStats:
-    """Run denoise, acoustic clarity EQ/comp/de-ess/limiter, and two-pass EBU R128 mastering."""
+    """Run denoise, anti-pump expander, EQ/comp/de-ess/limiter, and two-pass EBU R128 mastering."""
     tmp_dir = work_dir or out_clean_voice_wav.parent
     tmp_dir.mkdir(parents=True, exist_ok=True)
     out_clean_voice_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -310,11 +549,22 @@ def master_audio(
     raw_stats = measure_loudness(raw_wav, target_lufs=target_lufs)
     pre_lufs = _safe_float(raw_stats.get("input_i"), -70.0)
 
-    denoise_engine = apply_denoise(raw_wav, denoised_wav, mode=denoise_mode)
+    t0 = time.perf_counter()
+    denoise_engine = apply_denoise(
+        raw_wav,
+        denoised_wav,
+        mode=denoise_mode,
+        denoise_mix=denoise_mix,
+        onnx_model=onnx_model,
+    )
+    denoise_elapsed_sec = round(time.perf_counter() - t0, 3)
+    logger.info("Denoise complete: engine=%s elapsed=%.3fs", denoise_engine, denoise_elapsed_sec)
+    print(f"[audio_dsp] denoise={denoise_engine} elapsed={denoise_elapsed_sec:.3f}s", file=sys.stderr)
 
-    # Broadcast voice chain: rumble highpass, mud cut, clarity boost, subtle de-ess, comp, limiter
+    # Broadcast voice chain: rumble highpass, gentle anti-pump expander, mud cut, clarity boost, de-ess, comp, limiter
     voice_chain = (
         "highpass=f=80,"
+        "agate=threshold=0.014:ratio=2.2:range=0.25:attack=12:release=180:knee=3.5,"
         "equalizer=f=250:t=q:w=1.2:g=-2.5,"
         "equalizer=f=3500:t=q:w=1.4:g=2.0,"
         "deesser=i=0.25:m=0.5:f=0.5:s=o,"
@@ -380,6 +630,7 @@ def master_audio(
         pre_lufs=round(pre_lufs, 2),
         post_lufs=round(post_lufs, 2),
         true_peak_db=round(true_peak_db, 2),
+        denoise_elapsed_sec=denoise_elapsed_sec,
     )
 
 
@@ -397,7 +648,9 @@ def verify_and_trim_master_loudness(
     if measured_i <= -70.0:
         return round(measured_i, 2), round(measured_tp, 2)
 
-    if abs(measured_i - target_lufs) > tolerance_lu:
+    for _ in range(2):
+        if abs(measured_i - target_lufs) <= tolerance_lu:
+            break
         delta_db = max(-18.0, min(18.0, target_lufs - measured_i))
         tmp_trimmed = master_wav.with_suffix(".trim_tmp.wav")
         run_ffmpeg(
