@@ -154,6 +154,31 @@ def transcribe_words(
     return words
 
 
+def parse_exclude_ranges(spec: Optional[str]) -> list[tuple[int, int]]:
+    """Parse comma-separated 'start_ms-end_ms' ranges into sorted, merged tuples."""
+    if not spec or not spec.strip():
+        return []
+    parsed: list[tuple[float, float]] = []
+    for raw_part in spec.split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if "-" not in part:
+            raise ValueError(f"Invalid --exclude-ranges token '{part}'. Expected 'start_ms-end_ms'.")
+        pieces = part.split("-", 1)
+        try:
+            start_ms = int(pieces[0].strip())
+            end_ms = int(pieces[1].strip())
+        except ValueError as exc:
+            raise ValueError(f"Non-integer --exclude-ranges bounds in '{part}'.") from exc
+        if start_ms < 0 or end_ms <= start_ms:
+            raise ValueError(
+                f"Invalid --exclude-ranges span '{part}': require 0 <= start_ms < end_ms."
+            )
+        parsed.append((float(start_ms), float(end_ms)))
+    return [(int(round(a)), int(round(b))) for a, b in _merge_intervals(parsed)]
+
+
 def _merge_intervals(intervals: list[tuple[float, float]], max_gap: float = 0.0) -> list[tuple[float, float]]:
     if not intervals:
         return []
@@ -258,16 +283,25 @@ def build_edit_decision_list(
     pad_lead_ms: int = 90,
     pad_tail_ms: int = 110,
     crossfade_ms: int = 15,
+    exclude_ranges_ms: Optional[list[tuple[int, int]]] = None,
     vad_engine: str = "silero-vad-onnx",
     asr_model: str = "faster-whisper-base.en-int8",
 ) -> EditDecisionList:
-    """Build deterministic, frame-aligned, crossfade-compensated EDL from VAD + ASR."""
+    """Build deterministic, frame-aligned, crossfade-compensated EDL from VAD + ASR + take exclusions."""
     if total_duration_ms <= 0:
         raise ValueError(f"total_duration_ms must be positive, got {total_duration_ms}")
 
     min_seg_ms = max(70.0, 2.0 * crossfade_ms + 25.0)
     if has_video:
         min_seg_ms = max(min_seg_ms, (2.0 * 1000.0 / fps) + crossfade_ms + 5.0)
+
+    excluded_zones = _merge_intervals(
+        [
+            (max(0.0, float(a)), min(float(total_duration_ms), float(b)))
+            for a, b in (exclude_ranges_ms or [])
+            if min(float(total_duration_ms), float(b)) > max(0.0, float(a))
+        ]
+    )
 
     filler_zones, removed_filler_indices = (
         _find_isolated_fillers(raw_words, total_duration_ms)
@@ -280,7 +314,7 @@ def build_edit_decision_list(
     elif not cut_silence and cut_fillers:
         kept_raw = _subtract_intervals([(0.0, float(total_duration_ms))], filler_zones)
         kept_raw = [(a, b) for a, b in kept_raw if (b - a) >= min_seg_ms]
-        if not kept_raw:
+        if not kept_raw and not excluded_zones:
             kept_raw = [(0.0, float(total_duration_ms))]
     else:
         non_filler_word_spans = [
@@ -341,8 +375,14 @@ def build_edit_decision_list(
                     final_kept.append((s, e))
 
             kept_raw = [(a, b) for a, b in final_kept if (b - a) >= min_seg_ms]
-            if not kept_raw:
+            if not kept_raw and not excluded_zones:
                 kept_raw = [(0.0, float(total_duration_ms))]
+
+    if excluded_zones:
+        kept_raw = _subtract_intervals(kept_raw, excluded_zones)
+        kept_raw = [(a, b) for a, b in kept_raw if (b - a) >= min_seg_ms]
+        if not kept_raw:
+            raise ValueError("All timeline segments were removed by --exclude-ranges; nothing remains to render.")
 
     # Map kept segments to exact CFR frame boundaries (if video) and crossfade timeline
     n_kept = len(kept_raw)
@@ -439,12 +479,26 @@ def build_edit_decision_list(
     def _emit_removed_span(span_start: float, span_end: float) -> None:
         if span_end - span_start <= 1.0:
             return
+        overlapping_excluded = [
+            (max(span_start, es), min(span_end, ee))
+            for es, ee in excluded_zones
+            if ee > span_start and es < span_end
+        ]
         overlapping_fillers = [
             (max(span_start, fs), min(span_end, fe))
             for fs, fe in filler_zones
             if fe > span_start and fs < span_end
         ]
-        if not overlapping_fillers:
+        # Excluded zones take priority over fillers/silences if overlapping
+        remaining_fillers = _subtract_intervals(overlapping_fillers, overlapping_excluded)
+        labeled_spans: list[tuple[float, float, str]] = [
+            (s, e, "excluded") for s, e in overlapping_excluded
+        ] + [
+            (s, e, "filler") for s, e in remaining_fillers
+        ]
+        labeled_spans.sort(key=lambda item: item[0])
+
+        if not labeled_spans:
             all_segments.append(
                 CutSegment(
                     index=len(all_segments),
@@ -459,32 +513,32 @@ def build_edit_decision_list(
             return
 
         cur = span_start
-        for fs, fe in sorted(overlapping_fillers):
-            if fs - cur > 1.0:
+        for ls, le, label in labeled_spans:
+            if ls - cur > 1.0:
                 all_segments.append(
                     CutSegment(
                         index=len(all_segments),
                         raw_start_ms=round(cur, 2),
-                        raw_end_ms=round(fs, 2),
+                        raw_end_ms=round(ls, 2),
                         cut_start_ms=None,
                         cut_end_ms=None,
                         kept=False,
                         reason="silence",
                     )
                 )
-            if fe - fs > 1.0:
+            if le - ls > 1.0:
                 all_segments.append(
                     CutSegment(
                         index=len(all_segments),
-                        raw_start_ms=round(fs, 2),
-                        raw_end_ms=round(fe, 2),
+                        raw_start_ms=round(ls, 2),
+                        raw_end_ms=round(le, 2),
                         cut_start_ms=None,
                         cut_end_ms=None,
                         kept=False,
-                        reason="filler",
+                        reason=label,
                     )
                 )
-            cur = max(cur, fe)
+            cur = max(cur, le)
         if span_end - cur > 1.0:
             all_segments.append(
                 CutSegment(
@@ -621,6 +675,7 @@ def render_smart_cut_video(
     *,
     fps: int,
     work_dir: Optional[Path] = None,
+    grade_filter: Optional[str] = None,
 ) -> Path:
     """Render CFR-locked, fast-decode H.264 master_video.mp4 synced to master_voice.wav."""
     if not probe.has_video:
@@ -637,8 +692,9 @@ def render_smart_cut_video(
         and abs(kept[0].raw_end_ms - edl.total_raw_ms) <= 40.0
     )
 
+    grade_suffix = f",{grade_filter}" if grade_filter else ""
     if is_full_passthrough:
-        vf_expr = f"[0:v]fps={fps},setpts=PTS-STARTPTS[vout]"
+        vf_expr = f"[0:v]fps={fps},setpts=PTS-STARTPTS{grade_suffix}[vout]"
     else:
         select_terms = []
         for seg in kept:
@@ -647,10 +703,10 @@ def render_smart_cut_video(
             if v_end > v_start:
                 select_terms.append(f"between(n,{v_start},{v_end - 1})")
         if not select_terms:
-            vf_expr = f"[0:v]fps={fps},setpts=PTS-STARTPTS[vout]"
+            vf_expr = f"[0:v]fps={fps},setpts=PTS-STARTPTS{grade_suffix}[vout]"
         else:
             joined = "+".join(select_terms)
-            vf_expr = f"[0:v]fps={fps},select='{joined}',setpts=N/FRAME_RATE/TB[vout]"
+            vf_expr = f"[0:v]fps={fps},select='{joined}',setpts=N/FRAME_RATE/TB{grade_suffix}[vout]"
 
     script_path = tmp_dir / "_cut_video_filter.txt"
     fc_args = _filter_complex_args(vf_expr, script_path)

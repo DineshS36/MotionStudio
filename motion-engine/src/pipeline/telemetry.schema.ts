@@ -27,6 +27,8 @@ export const TelemetryCutConfigSchema = z.object({
   crossfadeMs: z.number().int().min(0),
   maxCaptionWords: z.number().int().min(1),
   targetLufs: z.number().finite(),
+  excludeRanges: z.array(z.tuple([z.number().int().min(0), z.number().int().min(0)])).optional(),
+  gradePreset: z.string().min(1).optional(),
 });
 
 export const TelemetryProcessingMetaSchema = z.object({
@@ -46,7 +48,7 @@ export const TelemetryAssetsSchema = z.object({
   cutsPath: z.string().min(1),
 });
 
-export const TelemetryCutReasonSchema = z.enum(["speech", "silence", "filler"]);
+export const TelemetryCutReasonSchema = z.enum(["speech", "silence", "filler", "excluded"]);
 
 export const TelemetryCutSchema = z
   .object({
@@ -57,6 +59,7 @@ export const TelemetryCutSchema = z
     cutEndMs: z.number().min(0).nullable(),
     kept: z.boolean(),
     reason: TelemetryCutReasonSchema.optional(),
+    kind: z.string().min(1).optional(),
   })
   .refine((cut) => cut.rawEndMs >= cut.rawStartMs, {
     message: "Cut rawEndMs must be >= rawStartMs",

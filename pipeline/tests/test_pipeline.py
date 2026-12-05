@@ -30,10 +30,18 @@ from audio_dsp import (  # noqa: E402
     run_ffmpeg,
     run_ffprobe,
 )
+from color_grade import (  # noqa: E402
+    _escape_ffmpeg_path,
+    apply_color_grade,
+    build_grade_filtergraph,
+    render_before_after_comparison,
+    resolve_grade_spec,
+)
 from ingest import build_parser, run_ingest  # noqa: E402
-from smart_cut import RawWord, build_edit_decision_list  # noqa: E402
+from smart_cut import RawWord, build_edit_decision_list, parse_exclude_ranges  # noqa: E402
 from telemetry import build_caption_chunks, remap_words_post_cut  # noqa: E402
 from tts_adapter import WindowsSAPITTSAdapter  # noqa: E402
+from visual_qa import grab_frames, inspect_scopes  # noqa: E402
 
 
 def _synthesize_speech_like_burst(
@@ -621,3 +629,171 @@ def test_wet_dry_alignment_and_noise_floor_attenuation(tmp_path: Path, monkeypat
         assert abs(onnx_samples.size - raw_samples.size) <= int(sr / 30)
         onnx_snr_db = _rms_db(onnx_samples[speech_slice]) - _rms_db(onnx_samples[pause_slice])
         assert onnx_snr_db > raw_snr_db + 10.0, f"Expected >=10 dB ONNX pause SNR gain, got {onnx_snr_db:.2f}"
+
+
+def test_color_grade_and_scopes(tmp_path: Path) -> None:
+    """Verify deterministic color grading presets, LUT path escaping, Rec.709 scopes, and JPEG frame grabs."""
+    # 1. Identity spec compiles to empty no-op; missing LUT raises clear error; Windows ':' escaped
+    assert build_grade_filtergraph(resolve_grade_spec()) == ""
+    with pytest.raises(FileNotFoundError):
+        resolve_grade_spec(overrides={"lut_path": str(tmp_path / "missing.cube")})
+    assert "\\:" in _escape_ffmpeg_path(r"C:\MotionStudio\look.cube")
+
+    # 2. Generate synthetic yellow-cast 30fps MP4
+    yellow_mp4 = tmp_path / "yellow_cast.mp4"
+    run_ffmpeg(
+        [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0xD8C66A:size=480x360:rate=30:duration=2.0",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(yellow_mp4),
+        ]
+    )
+
+    before = inspect_scopes(yellow_mp4, num_samples=3)
+    assert "WARM_CAST" in before["warnings"]
+    assert "FLAT_CONTRAST (dynamic_range < 0.55)" in before["warnings"]
+    assert "WASHED_BLACKS (luma_p05 > 0.12)" in before["warnings"]
+    for key in (
+        "luma_p05",
+        "luma_p95",
+        "dynamic_range",
+        "center_luma_mean",
+        "border_luma_mean",
+        "subject_bg_delta",
+        "neutral_pixel_pct",
+        "neutral_rgb_cast",
+    ):
+        assert key in before
+    before_rb_gap = before["rgb_mean"]["r"] - before["rgb_mean"]["b"]
+    assert before_rb_gap > 0.3
+
+    # 3. Verify GradeSpec spatial filters (hqdn3d, unsharp, vignette, hflip, pl=1) & cyber-studio preset
+    spatial_fg = build_grade_filtergraph(
+        resolve_grade_spec(
+            overrides={
+                "denoise_strength": 0.35,
+                "sharpen": 0.4,
+                "vignette": 0.3,
+                "hflip": True,
+                "shadows": [-0.04, 0.0, 0.05],
+            }
+        )
+    )
+    assert "hflip" in spatial_fg
+    assert "hqdn3d=1.20:1.20:3.00:3.00" in spatial_fg
+    assert ":pl=1" in spatial_fg
+    assert "unsharp=5:5:" in spatial_fg and ":5:5:0.0" in spatial_fg
+    assert "vignette=angle=" in spatial_fg
+
+    spec = resolve_grade_spec(preset="cyber-studio", overrides={"hflip": True})
+    assert build_grade_filtergraph(spec) != ""
+    graded_mp4 = tmp_path / "graded_cyber.mp4"
+    apply_color_grade(yellow_mp4, graded_mp4, spec, fps=30)
+    assert graded_mp4.is_file()
+
+    after = inspect_scopes(graded_mp4, num_samples=3)
+    after_rb_gap = after["rgb_mean"]["r"] - after["rgb_mean"]["b"]
+    assert after_rb_gap < before_rb_gap, f"Expected reduced warm R-B gap: before={before_rb_gap}, after={after_rb_gap}"
+    assert after["center_luma_mean"] > after["border_luma_mean"]
+    assert after["subject_bg_delta"] > 0.0
+
+    # 4. Verify single, contact_sheet, and before/after comparison JPEGs
+    single_jpg = tmp_path / "single.jpg"
+    sheet_jpg = tmp_path / "sheet.jpg"
+    cmp_jpg = tmp_path / "compare.jpg"
+    grab_frames(graded_mp4, single_jpg, mode="single", time_s=0.5)
+    grab_frames(graded_mp4, sheet_jpg, mode="contact_sheet", cols=2, rows=2, tile_width=240)
+    render_before_after_comparison(yellow_mp4, cmp_jpg, spec, time_s=0.5, panel_width=240)
+
+    for jpg in (single_jpg, sheet_jpg, cmp_jpg):
+        data = jpg.read_bytes()
+        assert jpg.is_file() and len(data) > 200
+        assert data[:3] == b"\xff\xd8\xff"
+
+
+def test_exclude_ranges_take_trimming(tmp_path: Path) -> None:
+    """Verify --exclude-ranges removes specified span even with cut-silence/cut-fillers false and keeps A/V locked."""
+    assert parse_exclude_ranges("1200-2400, 2200-2600") == [(1200, 2600)]
+
+    sr = 48000
+    audio = np.concatenate(
+        [
+            _synthesize_speech_like_burst(1.2, sample_rate=sr, amplitude=0.25),
+            _synthesize_speech_like_burst(1.2, sample_rate=sr, amplitude=0.28),
+            _synthesize_speech_like_burst(1.6, sample_rate=sr, amplitude=0.25),
+        ]
+    )
+    total_sec = audio.size / float(sr)
+    wav_src = _write_pcm16_wav(tmp_path / "exclude_src.wav", audio, sample_rate=sr)
+    mp4_src = tmp_path / "exclude_src.mp4"
+    run_ffmpeg(
+        [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size=480x360:rate=30:duration={total_sec:.3f}",
+            "-i",
+            str(wav_src),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            "30",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-shortest",
+            str(mp4_src),
+        ]
+    )
+
+    out_dir = tmp_path / "out_exclude"
+    args = build_parser().parse_args(
+        [
+            "--input",
+            str(mp4_src),
+            "--out-dir",
+            str(out_dir),
+            "--fps",
+            "30",
+            "--mode",
+            "talking-head",
+            "--denoise",
+            "off",
+            "--cut-silence",
+            "false",
+            "--cut-fillers",
+            "false",
+            "--exclude-ranges",
+            "1200-2400",
+            "--grade-preset",
+            "clean-neutral",
+            "--whisper-model",
+            "tiny.en",
+        ]
+    )
+    telemetry = run_ingest(args)
+
+    wav_ms = probe_duration_ms(out_dir / "master_voice.wav")
+    vid_ms = probe_duration_ms(out_dir / "master_video.mp4")
+    assert abs(vid_ms - wav_ms) <= 33
+    assert telemetry["source"]["cutDurationMs"] < telemetry["source"]["originalDurationMs"] - 900
+
+    cuts_data = json.loads((out_dir / "cuts.json").read_text(encoding="utf-8"))
+    excluded_entries = [c for c in cuts_data if c.get("kind") == "excluded"]
+    assert len(excluded_entries) == 1
+    assert excluded_entries[0]["kept"] is False
+    assert excluded_entries[0]["reason"] == "excluded"
+
+    zod_res = _validate_telemetry_with_ts_zod(out_dir / "studio_telemetry.json", tmp_path)
+    assert zod_res["ok"] is True

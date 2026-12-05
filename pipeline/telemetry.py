@@ -140,11 +140,19 @@ def remap_words_post_cut(
     remapped: list[RemappedWord] = []
     frame_count = max(1, int(round(cut_duration_ms * fps / 1000.0)))
 
+    excluded_spans = [
+        (seg.raw_start_ms, seg.raw_end_ms)
+        for seg in edl.segments
+        if not seg.kept and seg.reason == "excluded"
+    ]
+
     for raw_idx, word in enumerate(raw_words):
         if raw_idx in edl.removed_filler_word_indices:
             continue
 
         midpoint = 0.5 * (word.raw_start_ms + word.raw_end_ms)
+        if any(es <= midpoint <= ee for es, ee in excluded_spans):
+            continue
         target_seg = None
         best_overlap = -1.0
 
@@ -342,6 +350,7 @@ def compile_telemetry(
             "cutEndMs": round(seg.cut_end_ms, 2) if seg.cut_end_ms is not None else None,
             "kept": seg.kept,
             "reason": seg.reason,
+            **({"kind": "excluded"} if seg.reason == "excluded" else {}),
         }
         for seg in edl.segments
     ]

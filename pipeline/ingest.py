@@ -19,9 +19,16 @@ try:
         probe_media,
         verify_and_trim_master_loudness,
     )
+    from .color_grade import (
+        GRADE_PRESETS,
+        build_grade_filtergraph,
+        load_grade_overrides,
+        resolve_grade_spec,
+    )
     from .smart_cut import (
         build_edit_decision_list,
         detect_speech_vad,
+        parse_exclude_ranges,
         render_smart_cut_audio,
         render_smart_cut_video,
         transcribe_words,
@@ -36,9 +43,16 @@ except ImportError:
         probe_media,
         verify_and_trim_master_loudness,
     )
+    from color_grade import (
+        GRADE_PRESETS,
+        build_grade_filtergraph,
+        load_grade_overrides,
+        resolve_grade_spec,
+    )
     from smart_cut import (
         build_edit_decision_list,
         detect_speech_vad,
+        parse_exclude_ranges,
         render_smart_cut_audio,
         render_smart_cut_video,
         transcribe_words,
@@ -185,6 +199,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=-14.0,
         help="Target EBU R128 integrated loudness in LUFS (default: -14).",
     )
+    parser.add_argument(
+        "--exclude-ranges",
+        type=str,
+        default=None,
+        help="Comma-separated raw ms ranges to drop (e.g. '1200-3400,15000-17500').",
+    )
+    parser.add_argument(
+        "--grade-preset",
+        choices=["none", *GRADE_PRESETS.keys()],
+        default="none",
+        help="Optional deterministic FFmpeg color grade preset (default: none).",
+    )
+    parser.add_argument(
+        "--grade-json",
+        type=str,
+        default=None,
+        help="Optional grade override JSON file path or inline JSON string.",
+    )
+    parser.add_argument(
+        "--hflip",
+        action="store_true",
+        help="Horizontally un-mirror selfie/front-camera video during ingest.",
+    )
     return parser
 
 
@@ -200,6 +237,15 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(f"--denoise-mix must be in [0.0, 1.0], got {args.denoise_mix}")
     if not (-36.0 <= args.target_lufs <= -5.0):
         raise ValueError(f"--target-lufs out of safe broadcast range (-36..-5): {args.target_lufs}")
+
+    exclude_ranges_ms = parse_exclude_ranges(args.exclude_ranges)
+    grade_overrides = load_grade_overrides(args.grade_json) or {}
+    if args.hflip:
+        grade_overrides["hflip"] = True
+    grade_filter = ""
+    if (args.grade_preset and args.grade_preset != "none") or grade_overrides:
+        grade_spec = resolve_grade_spec(preset=args.grade_preset, overrides=grade_overrides or None)
+        grade_filter = build_grade_filtergraph(grade_spec)
 
     repo_root = Path(__file__).resolve().parent.parent
     public_root = _detect_public_root(repo_root)
@@ -276,6 +322,7 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
             pad_lead_ms=args.pad_lead_ms,
             pad_tail_ms=args.pad_tail_ms,
             crossfade_ms=args.crossfade_ms,
+            exclude_ranges_ms=exclude_ranges_ms,
             vad_engine="silero-vad-onnx",
             asr_model=f"faster-whisper-{args.whisper_model}-int8",
         )
@@ -301,10 +348,11 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
                 edl,
                 fps=args.fps,
                 work_dir=work_dir,
+                grade_filter=grade_filter or None,
             )
 
         # 6. Remap timestamps, analyze RMS energy & emphasis peaks, and write telemetry
-        cut_config = {
+        cut_config: dict[str, Any] = {
             "mode": args.mode,
             "denoise": args.denoise,
             "cutSilence": args.cut_silence,
@@ -316,6 +364,10 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
             "maxCaptionWords": args.max_caption_words,
             "targetLufs": args.target_lufs,
         }
+        if exclude_ranges_ms:
+            cut_config["excludeRanges"] = [list(r) for r in exclude_ranges_ms]
+        if args.grade_preset and args.grade_preset != "none":
+            cut_config["gradePreset"] = args.grade_preset
 
         telemetry = compile_telemetry(
             probe=probe,
