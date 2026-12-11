@@ -43,6 +43,7 @@ export const VisionTelemetrySchema = z.object({
   schemaVersion: z.literal("1.0.0"),
   fps: z.number().positive(),
   alphaMaskVideoPath: z.string().min(1).nullable().optional(),
+  foregroundAlphaVideoPath: z.string().nullable().optional(),
   frames: z.array(VisionTelemetryFrameSchema),
 });
 
@@ -64,6 +65,7 @@ export const SceneManifestInputsSchema = z.object({
   ambientBedVolume: z.number().min(0).max(1).default(0.07),
   visionTelemetryPath: z.string().min(1).nullable().optional(),
   alphaMaskVideoPath: z.string().min(1).nullable().optional(),
+  foregroundAlphaVideoPath: z.string().optional(),
   defaultFaceBBox: NormalizedRectSchema.optional(),
 });
 
@@ -274,11 +276,19 @@ export const SceneSfxCueSchema = z.object({
   volume: z.number().min(0).max(1.5).default(0.85),
 });
 
+export const SceneSubjectModeSchema = z.enum([
+  "auto",
+  "full",
+  "cutout",
+  "hidden",
+]);
+
 export const SceneBlockSchema = z
   .object({
     id: z.string().min(1),
     startFrame: z.number().int().min(0),
     endFrame: z.number().int().min(1),
+    subjectMode: SceneSubjectModeSchema.optional(),
     background: SceneBackgroundSchema,
     camera: SceneCameraSchema,
     transitionIn: SceneTransitionInSchema.default("hard-cut"),
@@ -322,6 +332,7 @@ export type VisionTelemetryFrame = z.infer<typeof VisionTelemetryFrameSchema>;
 export type VisionTelemetry = z.infer<typeof VisionTelemetrySchema>;
 export type FxLayer = z.infer<typeof FxLayerSchema>;
 export type FxSkillName = FxLayer["skill"];
+export type SceneSubjectMode = z.infer<typeof SceneSubjectModeSchema>;
 export type SceneBlock = z.infer<typeof SceneBlockSchema>;
 export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 

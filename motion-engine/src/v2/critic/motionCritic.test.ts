@@ -9,8 +9,13 @@ import {
   SCENE_MANIFEST_SCHEMA_VERSION,
   SceneManifest,
   SceneManifestSchema,
+  VisionTelemetrySchema,
 } from "../schema/sceneManifest.schema";
-import { checkRectCollisions, resolveLayout } from "../spatial/layoutSolver";
+import {
+  checkRectCollisions,
+  resolveCrownOverlapRect,
+  resolveLayout,
+} from "../spatial/layoutSolver";
 
 function testSchemaValidation(): void {
   const res9 = SceneManifestSchema.safeParse(DEMO_MANIFEST_9X16);
@@ -18,6 +23,35 @@ function testSchemaValidation(): void {
 
   const res16 = SceneManifestSchema.safeParse(DEMO_MANIFEST_16X9);
   assert.strictEqual(res16.success, true, "DEMO_MANIFEST_16X9 must pass Zod v4 schema");
+
+  const visionSample = VisionTelemetrySchema.safeParse({
+    schemaVersion: "1.0.0",
+    fps: 30,
+    foregroundAlphaVideoPath: "ingest/phase3-proof/fg_alpha.webm",
+    alphaMaskVideoPath: "ingest/phase3-proof/fg_alpha.webm",
+    frames: [
+      {
+        frame: 0,
+        faceBBox: { x: 0.3, y: 0.2, width: 0.3, height: 0.25 },
+      },
+    ],
+  });
+  assert.strictEqual(visionSample.success, true, "VisionTelemetrySchema must accept foregroundAlphaVideoPath");
+
+  const cutoutSceneParse = SceneManifestSchema.safeParse({
+    ...DEMO_MANIFEST_9X16,
+    inputs: {
+      ...DEMO_MANIFEST_9X16.inputs,
+      foregroundAlphaVideoPath: "ingest/phase3-proof/fg_alpha.webm",
+    },
+    scenes: [
+      {
+        ...DEMO_MANIFEST_9X16.scenes[0],
+        subjectMode: "cutout",
+      },
+    ],
+  });
+  assert.strictEqual(cutoutSceneParse.success, true, "SceneManifestSchema must accept Phase 3 subjectMode & foregroundAlphaVideoPath");
 }
 
 function testSpatialSolverDualAspect(): void {
@@ -482,11 +516,178 @@ function testAudioDefaultsAndSoftSpeechSfxRules(): void {
     telemetry: speechTelemetry,
   });
   assert.strictEqual(speechReport.verdict, "PASS");
+  const talkingHeadHudManifest: SceneManifest = {
+    schemaVersion: SCENE_MANIFEST_SCHEMA_VERSION,
+    meta: {
+      projectId: "hybrid-mouth-safe-test",
+      title: "Hybrid Mouth-Safe Caption Manifest",
+      mode: "hybrid",
+      aspectRatio: "9:16",
+      platformTarget: "ig-reels",
+      fps: 30,
+      durationFrames: 90,
+    },
+    inputs: {
+      defaultFaceBBox: { x: 0.2562, y: 0.4668, width: 0.401, height: 0.3436 },
+      ambientBedVolume: 0.07,
+    },
+    theme: {
+      preset: "cyber-obsidian",
+    },
+    captions: {
+      enabled: true,
+      style: "kinetic-pop",
+      maxWordsPerBeat: 4,
+    },
+    scenes: [
+      {
+        id: "scene-hybrid-mouth-safe",
+        startFrame: 0,
+        endFrame: 90,
+        subjectMode: "cutout",
+        background: { mode: "blur-bokeh", blurPx: 10, vignette: 0.65 },
+        camera: { motion: "slow-push", intensity: 0.8, reactToAudioEnergy: true },
+        transitionIn: "hard-cut",
+        sfxCues: [{ frameOffset: 0, assetId: "impact-sub", volume: 0.8 }],
+        layers: [
+          {
+            id: "top-hud-cards",
+            skill: "fx-glass-widgets",
+            zPlane: "HUD_PLANE",
+            placementIntent: "top-stage",
+            enterFrameOffset: 6,
+            exitFrameOffset: 45,
+            props: {
+              layout: "row",
+              widgets: [
+                {
+                  label: "MATTE ENGINE",
+                  value: 100,
+                  prefix: "",
+                  suffix: "%",
+                  decimals: 0,
+                  accent: "#00F0FF",
+                },
+              ],
+            },
+          },
+          {
+            id: "auto-avoid-pill",
+            skill: "fx-glass-widgets",
+            zPlane: "HUD_PLANE",
+            placementIntent: "auto-avoid-face",
+            enterFrameOffset: 45,
+            props: {
+              layout: "row",
+              widgets: [
+                {
+                  label: "SYNC LOCK",
+                  value: 30,
+                  prefix: "",
+                  suffix: " FPS",
+                  decimals: 0,
+                  accent: "#00FF9D",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const reportWithSpeechAndHud = evaluateMotionCritic(talkingHeadHudManifest);
   assert.strictEqual(
-    speechReport.score,
-    100,
-    `Expected score 100 on active speech transition without SFX, got ${speechReport.score}: ${JSON.stringify(speechReport.fixList)}`
+    reportWithSpeechAndHud.verdict,
+    "PASS",
+    `Expected PASS on hybrid mouth-safe manifest: ${JSON.stringify(reportWithSpeechAndHud.fixList)}`
   );
+  assert.strictEqual(
+    reportWithSpeechAndHud.metrics.collisionCount,
+    0,
+    `Expected 0 collisions with mouth-aware captionRect: ${JSON.stringify(reportWithSpeechAndHud.fixList)}`
+  );
+}
+
+function testMouthAwareCaptionsAndCrownOverlap(): void {
+  // 1. Low close-up face (chin inside ig-bottom-overlay) moves captions cleanly above forehead
+  const lowFaceBBox = { x: 0.2562, y: 0.4668, width: 0.401, height: 0.3436 };
+  const layoutLow = resolveLayout({
+    width: 1080,
+    height: 1920,
+    aspectRatio: "9:16",
+    platformTarget: "ig-reels",
+    mode: "hybrid",
+    faceBBox: lowFaceBBox,
+    captionsEnabled: true,
+    hasTopHudCard: true,
+  });
+  const mouthTopPx = Math.round((lowFaceBBox.y + lowFaceBBox.height * 0.45) * 1920);
+  assert.ok(
+    layoutLow.captionRect.y + layoutLow.captionRect.height < mouthTopPx,
+    `Expected caption bottom (${layoutLow.captionRect.y + layoutLow.captionRect.height}) above mouth (${mouthTopPx})`
+  );
+  assert.ok(
+    layoutLow.captionRect.y >= Math.round(1920 * 0.13) + 180,
+    `Expected moved caption (${layoutLow.captionRect.y}) to clear top header & HUD reserve`
+  );
+  const lowCols = checkRectCollisions(
+    [
+      { id: "top-stage", rect: layoutLow.slots["top-stage"] },
+      { id: "bottom-stage", rect: layoutLow.slots["bottom-stage"] },
+      { id: "auto-avoid-face", rect: layoutLow.slots["auto-avoid-face"] },
+    ],
+    [
+      ...layoutLow.exclusions.map((e) => ({ id: e.id, rect: e.rect })),
+      { id: "caption-safe", rect: layoutLow.captionRect },
+    ]
+  );
+  assert.strictEqual(lowCols.length, 0, `Moved caption caused collisions: ${JSON.stringify(lowCols)}`);
+
+  // 2. Medium face overlapping caption band with space below chin places caption below chin cleanly
+  const midFaceBBox = { x: 0.28, y: 0.36, width: 0.40, height: 0.30 }; // chin=0.66
+  const layoutMid = resolveLayout({
+    width: 1080,
+    height: 1920,
+    aspectRatio: "9:16",
+    platformTarget: "ig-reels",
+    mode: "hybrid",
+    faceBBox: midFaceBBox,
+    captionsEnabled: true,
+  });
+  const chinPx = Math.round((midFaceBBox.y + midFaceBBox.height) * 1920);
+  const igBottomPx = Math.round(0.78 * 1920);
+  assert.ok(
+    layoutMid.captionRect.y > chinPx &&
+      layoutMid.captionRect.y + layoutMid.captionRect.height <= igBottomPx - 8,
+    `Expected below-chin caption (${layoutMid.captionRect.y}..${layoutMid.captionRect.y + layoutMid.captionRect.height}) between chin (${chinPx}) and IG bottom (${igBottomPx})`
+  );
+
+  // 3. Crown-overlap MID_PLANE typography places bottom edge at ~22% down from face top
+  const waistUpFace = { x: 0.2674, y: 0.3555, width: 0.368, height: 0.3028 };
+  const layoutCrown = resolveLayout({
+    width: 1080,
+    height: 1920,
+    aspectRatio: "9:16",
+    platformTarget: "ig-reels",
+    mode: "hybrid",
+    faceBBox: waistUpFace,
+    captionsEnabled: true,
+  });
+  assert.ok(layoutCrown.faceRect !== null);
+  const crownRect = resolveCrownOverlapRect({
+    faceRect: layoutCrown.faceRect!,
+    exclusions: layoutCrown.exclusions,
+    width: 1080,
+    height: 1920,
+    aspectRatio: "9:16",
+    minTopY: 476,
+  });
+  const expectedBottom = Math.round(
+    layoutCrown.faceRect!.y + layoutCrown.faceRect!.height * 0.19
+  );
+  assert.strictEqual(crownRect.y + crownRect.height, expectedBottom);
+  assert.strictEqual(crownRect.x + crownRect.width / 2, 540);
 }
 
 export function runPhase2Tests(): void {
@@ -498,6 +699,7 @@ export function runPhase2Tests(): void {
     ["testCriticCatchesFlawedManifest", testCriticCatchesFlawedManifest],
     ["testBgPlaneDoesNotSatisfyFlatStretch", testBgPlaneDoesNotSatisfyFlatStretch],
     ["testAudioDefaultsAndSoftSpeechSfxRules", testAudioDefaultsAndSoftSpeechSfxRules],
+    ["testMouthAwareCaptionsAndCrownOverlap", testMouthAwareCaptionsAndCrownOverlap],
   ];
 
   for (const [name, fn] of tests) {

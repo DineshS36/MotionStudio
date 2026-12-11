@@ -17,6 +17,7 @@ export interface FxLayerRenderInput {
   localFrame: number;
   durationFrames: number;
   aspectRatio: "9:16" | "16:9";
+  anchorBottom?: boolean;
 }
 
 export function renderFxLayer({
@@ -26,6 +27,7 @@ export function renderFxLayer({
   localFrame,
   durationFrames,
   aspectRatio,
+  anchorBottom,
 }: FxLayerRenderInput): React.ReactElement {
   const shared = { rect, theme, localFrame, durationFrames, aspectRatio };
 
@@ -43,6 +45,10 @@ export function renderFxLayer({
     case "fx-ui-showcase":
       return React.createElement(FxUiShowcase, { ...shared, props: layer.props });
     case "fx-spotlight-type":
-      return React.createElement(FxSpotlightType, { ...shared, props: layer.props });
+      return React.createElement(FxSpotlightType, {
+        ...shared,
+        props: layer.props,
+        anchorBottom,
+      });
   }
 }

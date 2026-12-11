@@ -16,6 +16,7 @@ interface SkillRenderProps<P> {
   localFrame: number;
   durationFrames: number;
   aspectRatio: "9:16" | "16:9";
+  anchorBottom?: boolean;
 }
 
 export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> = ({
@@ -24,6 +25,7 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
   theme,
   localFrame,
   aspectRatio,
+  anchorBottom = false,
 }) => {
   const { fps } = useVideoConfig();
 
@@ -50,7 +52,7 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
         height: rect.height,
         display: "flex",
         flexDirection: "column",
-        justifyContent: "center",
+        justifyContent: anchorBottom ? "flex-end" : "center",
         alignItems:
           props.align === "left"
             ? "flex-start"
@@ -58,8 +60,8 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
               ? "flex-end"
               : "center",
         textAlign: props.align,
-        padding: "16px 24px",
-        gap: 14,
+        padding: anchorBottom ? "6px 16px 0px" : "16px 24px",
+        gap: anchorBottom ? 6 : 14,
       }}
     >
       {props.eyebrow && (
@@ -89,7 +91,7 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
               : props.align === "right"
                 ? "flex-end"
                 : "center",
-          gap: 6,
+          gap: anchorBottom ? 4 : 6,
         }}
       >
         {lines.map((line, lIdx) => {
@@ -110,7 +112,7 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
                 fontFamily: V2_FONTS.headline,
                 fontSize: baseFontSize,
                 fontWeight: 900,
-                lineHeight: 0.96,
+                lineHeight: anchorBottom ? 0.9 : 0.96,
                 letterSpacing: "-0.035em",
               }}
             >

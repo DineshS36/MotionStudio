@@ -201,14 +201,37 @@ export const MotionStudioV2: React.FC<SceneManifest> = (rawProps) => {
   );
 
   const activeVisionFrame = useMemo(() => {
-    if (!visionTelemetry) return null;
-    return (
-      visionTelemetry.frames.find((vf) => vf.frame === frame) ?? null
-    );
+    if (!visionTelemetry || visionTelemetry.frames.length === 0) return null;
+    const direct = visionTelemetry.frames[frame];
+    if (direct && direct.frame === frame) {
+      return direct;
+    }
+    const found = visionTelemetry.frames.find((vf) => vf.frame === frame);
+    if (found) return found;
+    const last = visionTelemetry.frames[visionTelemetry.frames.length - 1];
+    return frame >= last.frame ? last : visionTelemetry.frames[0];
   }, [visionTelemetry, frame]);
 
   const activeFaceBBox =
     activeVisionFrame?.faceBBox ?? manifest.inputs.defaultFaceBBox ?? null;
+
+  const hasTopHudCard = useMemo(() => {
+    const activeScene = manifest.scenes.find(
+      (sc) => frame >= sc.startFrame && frame < sc.endFrame
+    );
+    if (!activeScene) return false;
+    const localF = frame - activeScene.startFrame;
+    return activeScene.layers.some(
+      (layer) =>
+        layer.zPlane === "HUD_PLANE" &&
+        (layer.placementIntent === "top-stage" ||
+          layer.placementIntent === "floating-tl" ||
+          layer.placementIntent === "floating-tr" ||
+          layer.placementIntent === "auto-avoid-face") &&
+        localF >= layer.enterFrameOffset &&
+        (layer.exitFrameOffset === undefined || localF < layer.exitFrameOffset)
+    );
+  }, [manifest.scenes, frame]);
 
   const layout = useMemo(
     () =>
@@ -220,6 +243,7 @@ export const MotionStudioV2: React.FC<SceneManifest> = (rawProps) => {
         mode: manifest.meta.mode,
         faceBBox: activeFaceBBox,
         captionsEnabled: manifest.captions.enabled,
+        hasTopHudCard,
       }),
     [
       width,
@@ -229,6 +253,7 @@ export const MotionStudioV2: React.FC<SceneManifest> = (rawProps) => {
       manifest.meta.mode,
       activeFaceBBox,
       manifest.captions.enabled,
+      hasTopHudCard,
     ]
   );
 
@@ -301,6 +326,7 @@ export const MotionStudioV2: React.FC<SceneManifest> = (rawProps) => {
                   theme={theme}
                   telemetry={telemetry}
                   audioEnergy={audioEnergy}
+                  visionTelemetry={visionTelemetry}
                   alphaMaskPath={activeVisionFrame?.alphaMaskPath ?? null}
                 />
               </CameraRig>

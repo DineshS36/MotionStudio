@@ -3,12 +3,17 @@ import { OffthreadVideo, staticFile } from "remotion";
 import type { StudioTelemetry } from "../../pipeline";
 import type {
   FxLayer,
+  NormalizedRect,
   SceneBlock,
   SceneManifest,
+  VisionTelemetry,
 } from "../schema/sceneManifest.schema";
 import { renderFxLayer } from "../skills/registry";
 import { FxCaptions } from "../skills/FxCaptions";
-import type { SolvedLayoutMap } from "../spatial/layoutSolver";
+import {
+  resolveCrownOverlapRect,
+  type SolvedLayoutMap,
+} from "../spatial/layoutSolver";
 import { normalizedToPixelRect } from "../spatial/safeZones";
 import { V2ThemePalette, V2_THEME_PRESETS } from "../theme/theme.tokens";
 import { BackgroundLayer } from "./BackgroundLayer";
@@ -23,20 +28,56 @@ interface DepthStageProps {
   theme: V2ThemePalette;
   telemetry: StudioTelemetry | null;
   audioEnergy: number;
+  visionTelemetry?: VisionTelemetry | null;
   alphaMaskPath?: string | null;
 }
 
 function resolveMediaSource(src: string): string {
-  return src.startsWith("http://") || src.startsWith("https://")
-    ? src
-    : staticFile(src);
+  if (src.startsWith("http://") || src.startsWith("https://")) {
+    return src;
+  }
+  return staticFile(src.replace(/^\/+/, ""));
+}
+
+function resolveEffectiveSubjectMode(
+  scene: SceneBlock,
+  hasMasterVideo: boolean,
+  hasFgAlpha: boolean
+): "full" | "cutout" | "hidden" {
+  const requested = scene.subjectMode ?? "auto";
+  if (requested === "hidden") return "hidden";
+  if (requested === "full") return hasMasterVideo ? "full" : "hidden";
+  if (requested === "cutout") {
+    if (hasFgAlpha) return "cutout";
+    return hasMasterVideo && scene.background.mode === "original"
+      ? "full"
+      : "hidden";
+  }
+
+  const hasMidPlaneLayers = scene.layers.some(
+    (layer) => layer.zPlane === "MID_PLANE"
+  );
+  if (scene.background.mode === "blur-bokeh" && hasFgAlpha) {
+    return "cutout";
+  }
+  if (
+    scene.background.mode === "original" &&
+    hasFgAlpha &&
+    hasMidPlaneLayers
+  ) {
+    return "cutout";
+  }
+  if (scene.background.mode === "original" && hasMasterVideo) {
+    return "full";
+  }
+  return "hidden";
 }
 
 /**
  * Strictly ordered 3-Plane + FG Subject Z-Depth Compositor:
  * 0: BG_PLANE (BackgroundLayer + BG FX)
  * 10: MID_PLANE (behind-subject typography / midground layers)
- * 20: FG_SUBJECT_PLANE (talking-head video + Phase 3 alphaMask compositing hook)
+ * 20: FG_SUBJECT_PLANE (talking-head video or transparent VP9 alpha cutout)
  * 30: HUD_PLANE (safe-zone clamped widgets, code, diagrams, UI, and captions)
  */
 export const DepthStage: React.FC<DepthStageProps> = ({
@@ -49,6 +90,7 @@ export const DepthStage: React.FC<DepthStageProps> = ({
   theme,
   telemetry,
   audioEnergy,
+  visionTelemetry,
   alphaMaskPath,
 }) => {
   const effectiveTheme =
@@ -67,13 +109,72 @@ export const DepthStage: React.FC<DepthStageProps> = ({
     return true;
   };
 
+  const videoSrc = manifest.inputs.masterVideoPath
+    ? resolveMediaSource(manifest.inputs.masterVideoPath)
+    : null;
+  const rawFgAlphaPath =
+    manifest.inputs.foregroundAlphaVideoPath ??
+    visionTelemetry?.foregroundAlphaVideoPath ??
+    manifest.inputs.alphaMaskVideoPath ??
+    visionTelemetry?.alphaMaskVideoPath ??
+    alphaMaskPath ??
+    null;
+  const fgAlphaSrc = rawFgAlphaPath
+    ? resolveMediaSource(rawFgAlphaPath)
+    : null;
+
+  const effectiveSubjectMode = resolveEffectiveSubjectMode(
+    scene,
+    Boolean(videoSrc),
+    Boolean(fgAlphaSrc)
+  );
+
+  const normalizedFaceBBox: NormalizedRect | null = layout.faceRect
+    ? {
+        x: layout.faceRect.x / layout.width,
+        y: layout.faceRect.y / layout.height,
+        width: layout.faceRect.width / layout.width,
+        height: layout.faceRect.height / layout.height,
+      }
+    : null;
+
+  const hasVisibleTopHud = scene.layers.some(
+    (layer) =>
+      layer.zPlane === "HUD_PLANE" &&
+      isLayerVisible(layer) &&
+      (layer.placementIntent === "top-stage" ||
+        layer.placementIntent === "floating-tl" ||
+        layer.placementIntent === "floating-tr" ||
+        layer.placementIntent === "auto-avoid-face")
+  );
+  const crownMinTopY = hasVisibleTopHud
+    ? Math.round(layout.height * (layout.aspectRatio === "9:16" ? 0.13 : 0.065)) +
+      Math.round(layout.height * (layout.aspectRatio === "9:16" ? 0.118 : 0.19))
+    : undefined;
+
   const renderPlaneLayers = (plane: FxLayer["zPlane"]) =>
     scene.layers
       .filter((layer) => layer.zPlane === plane && isLayerVisible(layer))
       .map((layer) => {
+        const useCrownOverlap = Boolean(
+          plane === "MID_PLANE" &&
+            layer.skill === "fx-spotlight-type" &&
+            effectiveSubjectMode === "cutout" &&
+            layout.faceRect &&
+            !layer.customRect
+        );
         const rect = layer.customRect
           ? normalizedToPixelRect(layer.customRect, layout.width, layout.height)
-          : layout.slots[layer.placementIntent];
+          : useCrownOverlap && layout.faceRect
+            ? resolveCrownOverlapRect({
+                faceRect: layout.faceRect,
+                exclusions: layout.exclusions,
+                width: layout.width,
+                height: layout.height,
+                aspectRatio: layout.aspectRatio,
+                minTopY: crownMinTopY,
+              })
+            : layout.slots[layer.placementIntent];
         const layerLocalFrame = Math.max(0, sceneLocalFrame - layer.enterFrameOffset);
         const layerDuration =
           (layer.exitFrameOffset ?? sceneDurationFrames) - layer.enterFrameOffset;
@@ -96,71 +197,85 @@ export const DepthStage: React.FC<DepthStageProps> = ({
               localFrame: layerLocalFrame,
               durationFrames: Math.max(1, layerDuration),
               aspectRatio: manifest.meta.aspectRatio,
+              anchorBottom: useCrownOverlap || Boolean(
+                plane === "MID_PLANE" &&
+                  layer.skill === "fx-spotlight-type" &&
+                  effectiveSubjectMode === "cutout"
+              ),
             })}
           </div>
         );
       });
 
-  const hasVideo = Boolean(manifest.inputs.masterVideoPath);
-  const videoSrc = manifest.inputs.masterVideoPath
-    ? resolveMediaSource(manifest.inputs.masterVideoPath)
-    : null;
-  const resolvedMaskSrc = alphaMaskPath
-    ? resolveMediaSource(alphaMaskPath)
-    : manifest.inputs.alphaMaskVideoPath
-      ? resolveMediaSource(manifest.inputs.alphaMaskVideoPath)
-      : null;
-
   const muteVideoAudio = Boolean(manifest.inputs.masterAudioPath);
-  const useAmbientContain =
-    layout.aspectRatio === "16:9" &&
-    scene.background.mode === "original" &&
-    !resolvedMaskSrc;
+  const is16x9 = layout.aspectRatio === "16:9";
+  const subjectObjectFit: "contain" | "cover" = is16x9 ? "contain" : "cover";
 
-  const subjectElement =
-    videoSrc &&
-    (scene.background.mode === "original" || Boolean(resolvedMaskSrc)) ? (
-      useAmbientContain ? (
-        <div style={{ position: "relative", width: "100%", height: "100%" }}>
-          <OffthreadVideo
-            src={videoSrc}
-            trimBefore={scene.startFrame}
-            muted
-            style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              filter: "blur(24px) brightness(0.45)",
-              transform: "scale(1.1)",
-            }}
-          />
-          <OffthreadVideo
-            src={videoSrc}
-            trimBefore={scene.startFrame}
-            muted={muteVideoAudio}
-            style={{
-              position: "relative",
-              width: "100%",
-              height: "100%",
-              objectFit: "contain",
-            }}
-          />
-        </div>
-      ) : (
+  const renderFullVideoLayer = (src: string, muted: boolean) =>
+    is16x9 ? (
+      <div style={{ position: "relative", width: "100%", height: "100%" }}>
         <OffthreadVideo
-          src={videoSrc}
+          src={src}
           trimBefore={scene.startFrame}
-          muted={muteVideoAudio}
+          muted
           style={{
+            position: "absolute",
+            inset: 0,
             width: "100%",
             height: "100%",
             objectFit: "cover",
+            filter: "blur(24px) brightness(0.45)",
+            transform: "scale(1.1)",
           }}
         />
-      )
+        <OffthreadVideo
+          src={src}
+          trimBefore={scene.startFrame}
+          muted={muted}
+          style={{
+            position: "relative",
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+          }}
+        />
+      </div>
+    ) : (
+      <OffthreadVideo
+        src={src}
+        trimBefore={scene.startFrame}
+        muted={muted}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+        }}
+      />
+    );
+
+  const subjectElement =
+    effectiveSubjectMode === "cutout" && fgAlphaSrc ? (
+      <OffthreadVideo
+        src={fgAlphaSrc}
+        transparent
+        trimBefore={scene.startFrame}
+        muted
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: subjectObjectFit,
+        }}
+      />
+    ) : effectiveSubjectMode === "full" && videoSrc ? (
+      renderFullVideoLayer(videoSrc, muteVideoAudio)
     ) : null;
+
+  const needsBgVideoOverlay = Boolean(
+    videoSrc &&
+      (scene.background.mode === "blur-bokeh" ||
+        (scene.background.mode === "original" &&
+          effectiveSubjectMode === "cutout"))
+  );
 
   return (
     <div style={{ position: "absolute", inset: 0 }}>
@@ -169,15 +284,12 @@ export const DepthStage: React.FC<DepthStageProps> = ({
         background={scene.background}
         theme={effectiveTheme}
         audioEnergy={audioEnergy}
+        subjectMode={effectiveSubjectMode}
+        faceBBox={normalizedFaceBBox}
         videoOverlay={
-          videoSrc && scene.background.mode === "blur-bokeh" ? (
-            <OffthreadVideo
-              src={videoSrc}
-              trimBefore={scene.startFrame}
-              muted
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
-            />
-          ) : undefined
+          needsBgVideoOverlay && videoSrc
+            ? renderFullVideoLayer(videoSrc, true)
+            : undefined
         }
       />
       <div style={{ position: "absolute", inset: 0, zIndex: 2 }}>
@@ -189,20 +301,14 @@ export const DepthStage: React.FC<DepthStageProps> = ({
         {renderPlaneLayers("MID_PLANE")}
       </div>
 
-      {/* Plane 20: FG_SUBJECT_PLANE (talking-head video + Phase 3 alpha mask slot) */}
-      {hasVideo && subjectElement && (
+      {/* Plane 20: FG_SUBJECT_PLANE (talking-head video or transparent VP9 alpha cutout) */}
+      {subjectElement && (
         <div
           style={{
             position: "absolute",
             inset: 0,
             zIndex: 20,
             pointerEvents: "none",
-            maskImage: resolvedMaskSrc ? `url(${resolvedMaskSrc})` : undefined,
-            WebkitMaskImage: resolvedMaskSrc
-              ? `url(${resolvedMaskSrc})`
-              : undefined,
-            maskSize: resolvedMaskSrc ? "cover" : undefined,
-            WebkitMaskSize: resolvedMaskSrc ? "cover" : undefined,
           }}
         >
           {subjectElement}

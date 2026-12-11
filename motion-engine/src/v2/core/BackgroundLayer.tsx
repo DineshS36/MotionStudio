@@ -1,6 +1,6 @@
 import React, { useId } from "react";
 import { interpolate, random, useCurrentFrame, useVideoConfig } from "remotion";
-import type { SceneBlock } from "../schema/sceneManifest.schema";
+import type { NormalizedRect, SceneBlock } from "../schema/sceneManifest.schema";
 import { V2ThemePalette, V2_THEME_PRESETS } from "../theme/theme.tokens";
 
 interface BackgroundLayerProps {
@@ -8,6 +8,8 @@ interface BackgroundLayerProps {
   theme: V2ThemePalette;
   audioEnergy?: number;
   videoOverlay?: React.ReactNode;
+  subjectMode?: "full" | "cutout" | "hidden";
+  faceBBox?: NormalizedRect | null;
 }
 
 interface CyberParticle {
@@ -37,6 +39,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   theme,
   audioEnergy = 0,
   videoOverlay,
+  subjectMode,
+  faceBBox,
 }) => {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -50,6 +54,18 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   const gridShiftX = (frame * 0.35) % 64;
   const gridShiftY = (frame * 0.55) % 64;
   const glowPulse = 0.16 + audioEnergy * 0.12 + Math.sin(frame * 0.05) * 0.04;
+  const effectiveBlurPx = Math.min(background.blurPx ?? 10, 10);
+  const showCutoutRimGlow =
+    subjectMode === "cutout" &&
+    (background.mode === "cyber-grid" || background.mode === "studio-dark");
+  const rimCenterX = faceBBox
+    ? (faceBBox.x + faceBBox.width * 0.5) * 100
+    : height > width
+      ? 50
+      : 65;
+  const rimCenterY = faceBBox
+    ? (faceBBox.y + faceBBox.height * 0.55) * 100
+    : 44;
 
   return (
     <div
@@ -62,7 +78,7 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
         pointerEvents: "none",
       }}
     >
-      {/* Source video as BG plane when original or blur-bokeh */}
+      {/* Source video as BG plane aligned 1:1 with FG subject when original or blur-bokeh */}
       {videoOverlay &&
         (background.mode === "original" || background.mode === "blur-bokeh") && (
           <div
@@ -71,10 +87,9 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
               inset: 0,
               filter:
                 background.mode === "blur-bokeh"
-                  ? `blur(${background.blurPx ?? 14}px) saturate(1.1)`
+                  ? `blur(${effectiveBlurPx}px) brightness(0.42) saturate(0.72)`
                   : undefined,
-              transform:
-                background.mode === "blur-bokeh" ? "scale(1.08)" : undefined,
+              transform: background.mode === "blur-bokeh" ? "none" : undefined,
             }}
           >
             {videoOverlay}
@@ -82,7 +97,7 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
         )}
 
       {/* Ambient radial blooms */}
-      {!isContrast && (
+      {!isContrast && background.mode !== "original" && (
         <>
           <div
             style={{
@@ -127,6 +142,26 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
         />
       )}
 
+      {/* Subtle Studio Rim Glow behind head/shoulders on dark cutout scenes */}
+      {showCutoutRimGlow && (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: `radial-gradient(ellipse 46% 38% at ${rimCenterX.toFixed(1)}% ${rimCenterY.toFixed(1)}%, ${activePalette.primary}40 0%, ${activePalette.violet}22 44%, rgba(7, 9, 14, 0) 76%)`,
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background: `radial-gradient(ellipse 56% 28% at ${rimCenterX.toFixed(1)}% ${Math.min(84, rimCenterY + 18).toFixed(1)}%, ${activePalette.violet}28 0%, rgba(7, 9, 14, 0) 72%)`,
+            }}
+          />
+        </>
+      )}
+
       {/* Deterministic Seeded Particle Dust */}
       {!isContrast &&
         background.mode !== "original" &&
@@ -161,27 +196,29 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
         })}
 
       {/* Procedural SVG Noise Grain Overlay */}
-      <svg
-        width="100%"
-        height="100%"
-        style={{
-          position: "absolute",
-          inset: 0,
-          opacity: isContrast ? 0.035 : 0.05,
-        }}
-      >
-        <defs>
-          <filter id={grainFilterId}>
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.82"
-              numOctaves={2}
-              seed={17}
-            />
-          </filter>
-        </defs>
-        <rect width="100%" height="100%" filter={`url(#${grainFilterId})`} />
-      </svg>
+      {background.mode !== "original" && (
+        <svg
+          width="100%"
+          height="100%"
+          style={{
+            position: "absolute",
+            inset: 0,
+            opacity: isContrast ? 0.035 : 0.05,
+          }}
+        >
+          <defs>
+            <filter id={grainFilterId}>
+              <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.82"
+                numOctaves={2}
+                seed={17}
+              />
+            </filter>
+          </defs>
+          <rect width="100%" height="100%" filter={`url(#${grainFilterId})`} />
+        </svg>
+      )}
 
       {/* Edge Vignette */}
       {!isContrast && (background.vignette ?? 0.65) > 0 && (

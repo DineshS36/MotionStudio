@@ -41,6 +41,16 @@ from ingest import build_parser, run_ingest  # noqa: E402
 from smart_cut import RawWord, build_edit_decision_list, parse_exclude_ranges  # noqa: E402
 from telemetry import build_caption_chunks, remap_words_post_cut  # noqa: E402
 from tts_adapter import WindowsSAPITTSAdapter  # noqa: E402
+from vision import (  # noqa: E402
+    build_vision_telemetry_payload,
+    compute_working_dimensions,
+    encode_rgba_frames_to_vp9_alpha,
+    nms_boxes,
+    refine_alpha_and_despill_rgba,
+    select_primary_face,
+    smooth_and_upsample_face_tracks,
+    verify_vp9_alpha,
+)
 from visual_qa import grab_frames, inspect_scopes  # noqa: E402
 
 
@@ -83,26 +93,27 @@ def _write_pcm16_wav(path: Path, samples: np.ndarray, sample_rate: int = 48000) 
     return path
 
 
-def _validate_telemetry_with_ts_zod(telemetry_json: Path, tmp_dir: Path) -> dict:
-    """Transpile motion-engine/src/pipeline/*.ts via repo TypeScript and run real Zod validateTelemetry."""
-    compiled_dir = tmp_dir / "_ts_compiled"
+def _run_node_ts_zod_script(
+    files: list[str],
+    eval_tail: str,
+    arg_value: Path,
+    compiled_dir: Path,
+) -> dict:
+    """Transpile TypeScript modules via repo compiler and evaluate a Zod check under NODE_PATH."""
     compiled_dir.mkdir(parents=True, exist_ok=True)
-
-    node_script = r"""
+    files_json = json.dumps(files)
+    node_script = (
+        r"""
 const fs = require("fs");
 const path = require("path");
 const ts = require(process.argv[1]);
 
 const engineDir = process.argv[2];
 const outDir = process.argv[3];
-const telemetryFile = process.argv[4];
-
-const files = [
-  "src/studio/tokens.ts",
-  "src/pipeline/telemetry.schema.ts",
-  "src/pipeline/telemetry.loader.ts",
-  "src/pipeline/index.ts",
-];
+const inputFile = process.argv[4];
+const files = """
+        + files_json
+        + r""";
 
 for (const rel of files) {
   const srcPath = path.join(engineDir, rel);
@@ -121,10 +132,39 @@ for (const rel of files) {
   fs.writeFileSync(destPath, transpiled.outputText, "utf8");
 }
 
-// Ensure node resolves zod from motion-engine/node_modules
 module.paths.unshift(path.join(engineDir, "node_modules"));
+"""
+        + eval_tail
+    )
+    env = os.environ.copy()
+    env["NODE_PATH"] = str(ENGINE_DIR / "node_modules")
+    proc = subprocess.run(
+        [
+            "node",
+            "-e",
+            node_script,
+            str(ENGINE_DIR / "node_modules" / "typescript"),
+            str(ENGINE_DIR),
+            str(compiled_dir),
+            str(arg_value),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"TypeScript Zod validation failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    )
+    return json.loads(proc.stdout.strip())
+
+
+def _validate_telemetry_with_ts_zod(telemetry_json: Path, tmp_dir: Path) -> dict:
+    """Transpile motion-engine/src/pipeline/*.ts via repo TypeScript and run real Zod validateTelemetry."""
+    eval_tail = r"""
 const loader = require(path.join(outDir, "src/pipeline/index.js"));
-const raw = JSON.parse(fs.readFileSync(telemetryFile, "utf8"));
+const raw = JSON.parse(fs.readFileSync(inputFile, "utf8"));
 const parsed = loader.validateTelemetry(raw);
 
 const frame0Energy = loader.getEnergyAtFrame(parsed, 0);
@@ -141,25 +181,17 @@ console.log(JSON.stringify({
   activeCaptionId: activeCaption ? activeCaption.id : null,
 }));
 """
-    env = os.environ.copy()
-    env["NODE_PATH"] = str(ENGINE_DIR / "node_modules")
-    proc = subprocess.run(
+    return _run_node_ts_zod_script(
         [
-            "node",
-            "-e",
-            node_script,
-            str(ENGINE_DIR / "node_modules" / "typescript"),
-            str(ENGINE_DIR),
-            str(compiled_dir),
-            str(telemetry_json),
+            "src/studio/tokens.ts",
+            "src/pipeline/telemetry.schema.ts",
+            "src/pipeline/telemetry.loader.ts",
+            "src/pipeline/index.ts",
         ],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
+        eval_tail,
+        telemetry_json,
+        tmp_dir / "_ts_compiled",
     )
-    assert proc.returncode == 0, f"TypeScript Zod validation failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
-    return json.loads(proc.stdout.strip())
 
 
 def test_edl_filler_safety_and_crossfade_remapping() -> None:
@@ -797,3 +829,155 @@ def test_exclude_ranges_take_trimming(tmp_path: Path) -> None:
 
     zod_res = _validate_telemetry_with_ts_zod(out_dir / "studio_telemetry.json", tmp_path)
     assert zod_res["ok"] is True
+
+
+def _validate_vision_telemetry_with_ts_zod(vision_json: Path, tmp_dir: Path) -> dict:
+    """Transpile sceneManifest.schema.ts via repo TypeScript and run real VisionTelemetrySchema.parse."""
+    eval_tail = r"""
+const schemaMod = require(path.join(outDir, "src/v2/schema/sceneManifest.schema.js"));
+const raw = JSON.parse(fs.readFileSync(inputFile, "utf8"));
+const parsed = schemaMod.VisionTelemetrySchema.parse(raw);
+
+console.log(JSON.stringify({
+  ok: true,
+  schemaVersion: parsed.schemaVersion,
+  fps: parsed.fps,
+  foregroundAlphaVideoPath: parsed.foregroundAlphaVideoPath,
+  frameCount: parsed.frames.length,
+}));
+"""
+    return _run_node_ts_zod_script(
+        [
+            "src/studio/tokens.ts",
+            "src/v2/schema/sceneManifest.schema.ts",
+        ],
+        eval_tail,
+        vision_json,
+        tmp_dir / "_ts_compiled_vision",
+    )
+
+
+def test_vision_face_smoothing_and_alpha_vp9_pipeline(tmp_path: Path) -> None:
+    """Offline Phase 3 test: face smoothing/hold-on-miss, VP9 yuva420p alpha survival, and Zod validation."""
+    # 1. Working resolution helper
+    assert compute_working_dimensions(480, 854, max_side=720) == (404, 720)
+    assert compute_working_dimensions(480, 720, max_side=720) == (480, 720)
+    assert compute_working_dimensions(1080, 1920, max_side=720) == (404, 720)
+
+    # 2. Pure-NumPy NMS + center-weighted primary face selection
+    boxes = np.array(
+        [
+            [0.05, 0.05, 0.15, 0.15],  # Small off-center background box
+            [0.32, 0.22, 0.68, 0.58],  # Primary centered speaker face
+            [0.33, 0.23, 0.67, 0.57],  # Duplicate overlapping box (should be suppressed by NMS)
+        ],
+        dtype=np.float32,
+    )
+    scores = np.array([0.92, 0.88, 0.85], dtype=np.float32)
+    kept = nms_boxes(boxes, scores, iou_threshold=0.30)
+    assert kept == [0, 1]
+    primary = select_primary_face(boxes, scores, score_threshold=0.70, iou_threshold=0.30)
+    assert primary is not None
+    assert abs(primary["x"] - 0.32) < 1e-4
+
+    # 3. Deadzone + EMA smoothing + hold-on-miss + 30fps upsampling (no null jumps on dropout)
+    raw_10hz = [
+        {"x": 0.30, "y": 0.20, "width": 0.35, "height": 0.30},
+        {"x": 0.304, "y": 0.202, "width": 0.35, "height": 0.30},  # < 0.008 deadzone -> exact hold
+        None,  # dropped detection -> hold last valid smoothed bbox
+        None,  # dropped detection -> hold last valid smoothed bbox
+        {"x": 0.38, "y": 0.24, "width": 0.35, "height": 0.30},  # smooth step via EMA 0.25
+    ]
+    upsampled = smooth_and_upsample_face_tracks(
+        raw_10hz,
+        total_frames=15,
+        sample_fps=10.0,
+        target_fps=30.0,
+        ema_alpha=0.25,
+        deadzone=0.008,
+    )
+    assert len(upsampled) == 15
+    assert all(item is not None for item in upsampled)
+    assert upsampled[3] == upsampled[0]
+    assert upsampled[9] == upsampled[0]
+    assert 0.315 <= upsampled[14]["x"] <= 0.325  # type: ignore[index]
+
+    fallback = {"x": 0.28, "y": 0.14, "width": 0.42, "height": 0.26}
+    fb_frames = smooth_and_upsample_face_tracks(
+        [None, None, None],
+        total_frames=9,
+        fallback_bbox=fallback,
+    )
+    assert len(fb_frames) == 9
+    assert fb_frames[4] == fallback
+
+    # 4. Matte 1px choke, tight <0.12 alpha cutoff, and warm boundary despill
+    test_h, test_w = 16, 16
+    src_f = np.zeros((test_h, test_w, 3), dtype=np.float32)
+    fgr_f = np.zeros((test_h, test_w, 3), dtype=np.float32)
+    pha_f = np.zeros((test_h, test_w), dtype=np.float32)
+    # Faint wall haze (0.10) should choke & clamp cleanly to 0 transparent
+    pha_f[1, 1] = 0.10
+    # Semi-transparent hair edge (0.45) surrounded by 0 background with warm pink wall spill
+    pha_f[4:12, 4:12] = 0.98
+    pha_f[3, 5:11] = 0.45
+    src_f[4:12, 4:12] = [0.65, 0.45, 0.35]  # Untouched interior skin tone
+    fgr_f[4:12, 4:12] = [0.65, 0.45, 0.35]
+    src_f[3, 5:11] = [0.95, 0.40, 0.45]     # Pinkish wall spill on outer hair fringe
+    fgr_f[3, 5:11] = [0.95, 0.40, 0.45]
+
+    refined_rgba, refined_pha = refine_alpha_and_despill_rgba(src_f, fgr_f, pha_f)
+    assert refined_rgba.dtype == np.uint8 and refined_rgba.shape == (test_h, test_w, 4)
+    assert refined_pha[1, 1] == 0.0 and refined_rgba[1, 1, 3] == 0
+    # 1px outer border next to 0 bg eroded gently and boundary chroma spread shrunk >= 40%
+    assert 0.0 < refined_pha[3, 6] < 0.35
+    orig_chroma = float(fgr_f[3, 6, 0] - fgr_f[3, 6, 1])
+    new_chroma = (int(refined_rgba[3, 6, 0]) - int(refined_rgba[3, 6, 1])) / 255.0
+    assert new_chroma < orig_chroma * 0.55
+    # Interior core pixel (6,6) preserved true color & full opacity
+    assert refined_rgba[6, 6, 3] == 255
+    assert abs(int(refined_rgba[6, 6, 0]) - round(0.65 * 255)) <= 1
+
+    # 5. Encode synthetic RGBA frames to VP9 yuva420p and verify alpha via -c:v libvpx-vp9 -i
+    w, h, n_frames, fps = 160, 240, 15, 30
+    rgba_list: list[np.ndarray] = []
+    for _ in range(n_frames):
+        frame = np.zeros((h, w, 4), dtype=np.uint8)
+        frame[40:200, 40:120, 0] = 0
+        frame[40:200, 40:120, 1] = 240
+        frame[40:200, 40:120, 2] = 255
+        frame[40:200, 40:120, 3] = 255
+        frame[38:40, 40:120, 3] = 128
+        rgba_list.append(frame)
+
+    alpha_webm = tmp_path / "fg_alpha.webm"
+    encoded_count = encode_rgba_frames_to_vp9_alpha(iter(rgba_list), alpha_webm, width=w, height=h, fps=fps)
+    assert encoded_count == n_frames
+    assert alpha_webm.is_file() and alpha_webm.stat().st_size > 500
+
+    verif = verify_vp9_alpha(alpha_webm)
+    assert verif.passed is True
+    assert verif.width == w and verif.height == h
+    assert verif.transparent_pct > 25.0
+    assert verif.opaque_pct > 25.0
+
+    # Negative check: completely opaque RGB/RGBA encode must fail alpha verification
+    opaque_frames = [np.full((h, w, 4), 255, dtype=np.uint8) for _ in range(6)]
+    opaque_webm = tmp_path / "opaque.webm"
+    encode_rgba_frames_to_vp9_alpha(iter(opaque_frames), opaque_webm, width=w, height=h, fps=fps)
+    with pytest.raises(RuntimeError, match="alpha check failed"):
+        verify_vp9_alpha(opaque_webm)
+
+    # 5. Validate vision_telemetry.json against TypeScript Zod VisionTelemetrySchema
+    vision_json = tmp_path / "vision_telemetry.json"
+    payload = build_vision_telemetry_payload(
+        fps=fps,
+        fg_alpha_ref="ingest/synth-test/fg_alpha.webm",
+        face_frames=upsampled,
+    )
+    vision_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    zod_vision = _validate_vision_telemetry_with_ts_zod(vision_json, tmp_path)
+    assert zod_vision["ok"] is True
+    assert zod_vision["schemaVersion"] == "1.0.0"
+    assert zod_vision["foregroundAlphaVideoPath"] == "ingest/synth-test/fg_alpha.webm"
+    assert zod_vision["frameCount"] == n_frames

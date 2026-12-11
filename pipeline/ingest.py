@@ -35,6 +35,7 @@ try:
     )
     from .telemetry import compile_telemetry
     from .tts_adapter import get_tts_backend
+    from .vision import run_vision_pipeline
 except ImportError:
     from audio_dsp import (
         downsample_wav,
@@ -59,6 +60,7 @@ except ImportError:
     )
     from telemetry import compile_telemetry
     from tts_adapter import get_tts_backend
+    from vision import run_vision_pipeline
 
 
 def _parse_bool(value: str) -> bool:
@@ -221,6 +223,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--hflip",
         action="store_true",
         help="Horizontally un-mirror selfie/front-camera video during ingest.",
+    )
+    parser.add_argument(
+        "--extract-vision",
+        type=_parse_bool,
+        default=False,
+        help="Run Phase 3 ONNX RVM alpha matting + 10Hz face tracking on final master_video.mp4 <true|false> (default: false).",
+    )
+    parser.add_argument(
+        "--vision-max-side",
+        type=int,
+        default=720,
+        help="Max long-edge resolution for RVM matting when --extract-vision is enabled (default: 720).",
     )
     return parser
 
@@ -385,6 +399,16 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
             cut_config=cut_config,
             max_caption_words=args.max_caption_words,
         )
+
+        if getattr(args, "extract_vision", False) and include_video and master_video_mp4 is not None:
+            run_vision_pipeline(
+                input_path=master_video_mp4,
+                out_dir=out_dir,
+                fps=args.fps,
+                max_side=int(getattr(args, "vision_max_side", 720)),
+                public_root=public_root,
+            )
+
         return telemetry
 
 
