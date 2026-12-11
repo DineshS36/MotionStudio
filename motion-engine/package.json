@@ -31,7 +31,7 @@
     "lint": "eslint src && tsc",
     "audit": "node tools/studio-harness/audit.mjs",
     "sfx": "node tools/generate-sfx.mjs",
-    "render": "remotion render GeminiCarbonVsClaudeOpus out/comparison-gemini-vs-claude.mp4 --concurrency=3",
+    "render": "remotion render MotionStudioV2-9x16 out/motion-studio-v2-9x16.mp4 --concurrency=3",
     "contact-sheet": "node tools/studio-harness/contact-sheet.mjs",
     "profile": "node tools/studio-harness/profile-render.mjs",
     "mcp": "node tools/studio-harness/mcp-server.mjs",

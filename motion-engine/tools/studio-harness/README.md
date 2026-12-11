@@ -35,6 +35,6 @@ Paste into your Antigravity / Claude Desktop MCP config file:
 ```powershell
 npm run audit
 npm run profile
-npm run contact-sheet -- --comp=GeminiCarbonVsClaudeOpus
+npm run contact-sheet -- --comp=MotionStudioV2-9x16
 npm run sfx
 ```

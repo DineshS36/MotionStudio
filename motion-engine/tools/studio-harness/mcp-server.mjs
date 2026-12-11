@@ -167,19 +167,19 @@ async function handleRequest(req) {
           payload = { outputPng: outPng };
         } else {
           payload = await renderKeyframesContactSheet({
-            compositionId: args.comp ?? "GeminiCarbonVsClaudeOpus",
+            compositionId: args.comp ?? "MotionStudioV2-9x16",
             outputPng: args.outputPng,
             scale: args.scale ?? 0.5,
           });
         }
       } else if (name === "studio_profile_render") {
         payload = await profileRender({
-          compositionId: args.comp ?? "GeminiCarbonVsClaudeOpus",
+          compositionId: args.comp ?? "MotionStudioV2-9x16",
           scale: args.scale ?? 1,
           budgetMs: args.budgetMs ?? 1500,
         });
       } else if (name === "studio_render_slice") {
-        const comp = args.comp ?? "GeminiCarbonVsClaudeOpus";
+        const comp = args.comp ?? "MotionStudioV2-9x16";
         const startFrame = Number(args.startFrame);
         const endFrame = Number(args.endFrame);
         const scale = Number(args.scale ?? 0.75);

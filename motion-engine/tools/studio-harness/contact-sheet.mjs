@@ -12,8 +12,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 
 const STRATEGIC_FRAMES = {
-  GeminiCarbonVsClaudeOpus: [25, 139, 200, 333, 385, 711, 1033, 1520, 1791],
-  CreatorReelDemo: [18, 45, 95, 125, 165, 205, 260, 305, 345],
+  "MotionStudioV2-9x16": [15, 45, 90, 125, 165, 200, 235, 260, 285],
+  "MotionStudioV2-16x9": [15, 45, 90, 125, 165, 200, 235, 260, 285],
 };
 
 function findWinGetFfmpeg() {
@@ -118,7 +118,7 @@ export function generateContactSheet({
 }
 
 export async function renderKeyframesContactSheet({
-  compositionId = "GeminiCarbonVsClaudeOpus",
+  compositionId = "MotionStudioV2-9x16",
   outputPng,
   scale = 0.5,
   tileWidth = 640,
@@ -255,7 +255,7 @@ if (
     });
     console.log(`Generated 3x3 contact sheet: ${out}`);
   } else {
-    const comp = getFlag("comp", getFlag("composition", "GeminiCarbonVsClaudeOpus"));
+    const comp = getFlag("comp", getFlag("composition", "MotionStudioV2-9x16"));
     const out = getFlag("out", undefined);
     const scale = Number(getFlag("scale", "0.5"));
     const res = await renderKeyframesContactSheet({

@@ -9,20 +9,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 
 const DEFAULT_SCENE_SAMPLES = {
-  GeminiCarbonVsClaudeOpus: [
-    { scene: "Scene 1: Hook", frame: 25 },
-    { scene: "Scene 2: Meet", frame: 180 },
-    { scene: "Scene 3: Intelligence", frame: 385 },
-    { scene: "Scene 4: RealWorld", frame: 711 },
-    { scene: "Scene 5: Cost", frame: 1033 },
-    { scene: "Scene 6: Cyber", frame: 1302 },
-    { scene: "Scene 7: Catch", frame: 1520 },
-    { scene: "Scene 8: Verdict", frame: 1791 },
+  "MotionStudioV2-9x16": [
+    { scene: "Scene 1: Hook", frame: 30 },
+    { scene: "Scene 2: Split + Code", frame: 112 },
+    { scene: "Scene 3: Pipeline DAG", frame: 190 },
+    { scene: "Scene 4: Critic UI Proof", frame: 260 },
+  ],
+  "MotionStudioV2-16x9": [
+    { scene: "Scene 1: Hook", frame: 30 },
+    { scene: "Scene 2: Split + Code", frame: 112 },
+    { scene: "Scene 3: Pipeline DAG", frame: 190 },
+    { scene: "Scene 4: Critic UI Proof", frame: 260 },
   ],
 };
 
 export async function profileRender({
-  compositionId = "GeminiCarbonVsClaudeOpus",
+  compositionId = "MotionStudioV2-9x16",
   scale = 1,
   budgetMs = 1500,
 } = {}) {
@@ -108,7 +110,7 @@ if (
   };
 
   const report = await profileRender({
-    compositionId: getFlag("comp", getFlag("composition", "GeminiCarbonVsClaudeOpus")),
+    compositionId: getFlag("comp", getFlag("composition", "MotionStudioV2-9x16")),
     scale: Number(getFlag("scale", "1")),
     budgetMs: Number(getFlag("budget", "1500")),
   });
