@@ -76,7 +76,13 @@ function resolvePublicAsset(pathStr: string): string {
   if (pathStr.startsWith("http://") || pathStr.startsWith("https://")) {
     return pathStr;
   }
-  const clean = pathStr.replace(/^\/+/, "");
+  const clean = pathStr
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/^\/+/, "")
+    .replace(/^motion-engine\/public\//, "")
+    .replace(/^public\//, "");
   if (clean.indexOf("/") === -1 && !clean.endsWith(".wav") && !clean.endsWith(".mp3")) {
     return staticFile(`sfx/${clean}.wav`);
   }
@@ -196,8 +202,15 @@ export const MotionStudioV2: React.FC<SceneManifest> = (rawProps) => {
   }, [telemetryPath, visionPath]);
 
   const theme = useMemo(
-    () => resolveV2Theme(manifest.theme.preset, manifest.theme.accentOverride),
-    [manifest.theme.preset, manifest.theme.accentOverride]
+    () =>
+      resolveV2Theme(manifest.theme.preset, manifest.theme.accentOverride, {
+        enforceNoOrange: manifest.theme.enforceNoOrange,
+      }),
+    [
+      manifest.theme.preset,
+      manifest.theme.accentOverride,
+      manifest.theme.enforceNoOrange,
+    ]
   );
 
   const activeVisionFrame = useMemo(() => {

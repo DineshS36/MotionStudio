@@ -916,7 +916,13 @@ def build_parser() -> argparse.ArgumentParser:
         prog="vision.py",
         description="MotionStudio Phase 3 pure-ONNX subject matting (RVM) + 10Hz face tracking (UltraFace).",
     )
-    parser.add_argument("--input", type=Path, required=True, help="Input talking-head video path.")
+    parser.add_argument(
+        "--slug",
+        type=str,
+        default=None,
+        help="Optional project slug under motion-engine/public/ingest/<slug>/ (auto-resolves graded or cut video and out-dir).",
+    )
+    parser.add_argument("--input", type=Path, default=None, help="Input talking-head video path.")
     parser.add_argument(
         "--out-dir",
         type=Path,
@@ -946,18 +952,33 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     repo_root = Path(__file__).resolve().parent.parent
     public_root = _detect_public_root(repo_root)
-    if args.out_dir is not None:
-        out_dir = args.out_dir.resolve()
-    elif public_root is not None:
-        out_dir = public_root / "ingest" / args.input.stem.lower().replace(" ", "-")
+    base_ingest_root = (public_root / "ingest") if public_root is not None else (repo_root / "public" / "ingest")
+
+    if args.slug:
+        clean_slug = args.slug.strip().lower().replace(" ", "-")
+        slug_dir = base_ingest_root / clean_slug
+        out_dir = args.out_dir.resolve() if args.out_dir is not None else slug_dir
+        if args.input is not None:
+            input_path = args.input
+        elif (slug_dir / "master_video_graded.mp4").is_file():
+            input_path = slug_dir / "master_video_graded.mp4"
+        else:
+            input_path = slug_dir / "master_video.mp4"
     else:
-        out_dir = repo_root / "public" / "ingest" / args.input.stem.lower().replace(" ", "-")
+        if args.input is None:
+            parser.error("Provide --slug <slug> or --input <video_path>.")
+        input_path = args.input
+        if args.out_dir is not None:
+            out_dir = args.out_dir.resolve()
+        else:
+            out_dir = base_ingest_root / input_path.stem.lower().replace(" ", "-")
 
     res = run_vision_pipeline(
-        input_path=args.input,
+        input_path=input_path,
         out_dir=out_dir,
         fps=args.fps,
         max_side=args.max_side,

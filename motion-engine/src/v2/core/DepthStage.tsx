@@ -36,7 +36,14 @@ function resolveMediaSource(src: string): string {
   if (src.startsWith("http://") || src.startsWith("https://")) {
     return src;
   }
-  return staticFile(src.replace(/^\/+/, ""));
+  const clean = src
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/^\/+/, "")
+    .replace(/^motion-engine\/public\//, "")
+    .replace(/^public\//, "");
+  return staticFile(clean);
 }
 
 function resolveEffectiveSubjectMode(
@@ -109,11 +116,14 @@ export const DepthStage: React.FC<DepthStageProps> = ({
     return true;
   };
 
-  const videoSrc = manifest.inputs.masterVideoPath
-    ? resolveMediaSource(manifest.inputs.masterVideoPath)
+  const rawMasterVideoPath =
+    manifest.inputs.masterVideoPath ?? manifest.inputs.sourceVideoPath;
+  const videoSrc = rawMasterVideoPath
+    ? resolveMediaSource(rawMasterVideoPath)
     : null;
   const rawFgAlphaPath =
     manifest.inputs.foregroundAlphaVideoPath ??
+    manifest.inputs.fgAlphaPath ??
     visionTelemetry?.foregroundAlphaVideoPath ??
     manifest.inputs.alphaMaskVideoPath ??
     visionTelemetry?.alphaMaskVideoPath ??
@@ -326,6 +336,8 @@ export const DepthStage: React.FC<DepthStageProps> = ({
             maxWordsPerBeat={manifest.captions.maxWordsPerBeat}
             theme={effectiveTheme}
             globalFrame={globalFrame ?? scene.startFrame + sceneLocalFrame}
+            backgroundMode={scene.background.mode}
+            subjectMode={effectiveSubjectMode}
           />
         )}
       </div>

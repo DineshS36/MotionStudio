@@ -73,7 +73,7 @@ export const FxKallawaySplit: React.FC<SkillRenderProps<FxKallawaySplitProps>> =
           justifyContent: "space-between",
           background: theme.isLight
             ? "linear-gradient(155deg, rgba(255,255,255,0.98) 0%, rgba(241,245,249,0.92) 100%)"
-            : "linear-gradient(155deg, rgba(15,20,31,0.95) 0%, rgba(7,9,14,0.95) 100%)",
+            : `linear-gradient(155deg, ${theme.surfaceElevated} 0%, ${theme.surface} 100%)`,
         }}
       >
         <div
@@ -142,7 +142,7 @@ export const FxKallawaySplit: React.FC<SkillRenderProps<FxKallawaySplitProps>> =
             style={{
               padding: "12px 16px",
               borderRadius: 12,
-              backgroundColor: theme.isLight ? "#090D16" : "rgba(7, 9, 14, 0.9)",
+              backgroundColor: theme.isLight ? "#090D16" : theme.bg,
               border: `1px solid ${theme.borderSubtle}`,
               fontFamily: V2_FONTS.mono,
               fontSize: isVertical ? 15 : 16,
@@ -180,7 +180,7 @@ export const FxKallawaySplit: React.FC<SkillRenderProps<FxKallawaySplitProps>> =
           gap: 8,
           backgroundColor: theme.isLight
             ? "rgba(241, 245, 249, 0.72)"
-            : "rgba(11, 15, 25, 0.72)",
+            : theme.surfaceGlass,
         }}
       >
         {props.subjectLabel && (

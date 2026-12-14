@@ -1,47 +1,20 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { fileURLToPath } from "node:url";
 import { runAudit } from "./audit.mjs";
 import {
-  generateContactSheet,
-  renderKeyframesContactSheet,
-} from "./contact-sheet.mjs";
-import { profileRender } from "./profile-render.mjs";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
-
-function logErr(msg) {
-  process.stderr.write(`[motion-studio-mcp] ${msg}\n`);
-}
-
-function runProcessAsync(cmd, args, cwd = ENGINE_ROOT) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, {
-      cwd,
-      shell: process.platform === "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => {
-      stdout += d.toString();
-    });
-    child.stderr.on("data", (d) => {
-      stderr += d.toString();
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) {
-        resolve({ stdout, stderr });
-      } else {
-        reject(new Error(`Exit ${code}: ${stderr || stdout}`));
-      }
-    });
-  });
-}
+  ENGINE_ROOT,
+  logErr,
+  msExtractDepth,
+  msGradeAndScopes,
+  msIngestMedia,
+  msProjectStatus,
+  msRenderFinal,
+  msRenderPreview,
+  msValidate,
+  runProcessAsync,
+  runRemotionCli,
+} from "./ms-tools.mjs";
 
 const TOOLS = [
   {
@@ -74,6 +47,7 @@ const TOOLS = [
         inputVideo: { type: "string" },
         comp: { type: "string" },
         outputPng: { type: "string" },
+        props: { type: "string" },
         step: { type: "number" },
         scale: { type: "number" },
       },
@@ -106,7 +80,161 @@ const TOOLS = [
         scale: { type: "number" },
         concurrency: { type: "number" },
         outPath: { type: "string" },
+        props: { type: "string" },
       },
+    },
+  },
+  {
+    name: "ms_project_status",
+    description:
+      "Inspect motion-engine/public/ingest/<slug>/ artifacts, sizes, timestamps, and Stage 1-4 readiness so runs can resume cleanly from cached artifacts.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string", description: "Project slug under motion-engine/public/ingest/<slug>/." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ms_ingest_media",
+    description:
+      "Stage 1 ingest: DPDFNet2/FFmpeg denoise, -14 LUFS mastering, Silero VAD + faster-whisper word alignment, and smart-cut EDL into motion-engine/public/ingest/<slug>/.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        input_path: { type: "string", description: "Path to raw talking-head video or voiceover audio." },
+        slug: { type: "string", description: "Target project slug under motion-engine/public/ingest/<slug>/." },
+        profile: { type: "string", enum: ["creator-cam", "narrative-vo"], default: "creator-cam" },
+        exclude_ranges: { type: "string", description: "Comma-separated raw ms ranges to drop, e.g. '1200-3400,15000-17500'." },
+        denoise_mix: { type: "number", minimum: 0, maximum: 1 },
+        hflip: { type: "boolean" },
+        grade_preset: {
+          type: "string",
+          enum: [
+            "none",
+            "clean-neutral",
+            "cyber-studio",
+            "obsidian-studio",
+            "warm-editorial",
+            "high-contrast-mono",
+          ],
+        },
+        extract_vision: { type: "boolean" },
+        max_pause_ms: { type: "number", minimum: 0 },
+        no_auto_cut: { type: "boolean" },
+        whisper_model: { type: "string", enum: ["base.en", "small.en", "tiny.en"] },
+        mode: { type: "string", enum: ["talking-head", "voiceover"] },
+        fps: { type: "number" },
+        max_caption_words: { type: "number" },
+        denoise: { type: "string", enum: ["auto", "onnx", "ffmpeg", "off", "deepfilter"] },
+        target_lufs: { type: "number" },
+        tts_text: { type: "string" },
+        scratch_tts: { type: "string" },
+        tts_backend: { type: "string", enum: ["auto", "kokoro", "edge-tts", "windows-sapi"] },
+        tts_voice: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ms_grade_and_scopes",
+    description:
+      "Stage 2 color grade & QA: run color_grade.py, generate before_after.jpg, and compute numeric Rec.709 scopes via visual_qa.py.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string" },
+        input_rel_path: { type: "string", description: "Optional relative path inside ingest/<slug>/ (defaults to master_video.mp4)." },
+        preset: {
+          type: "string",
+          enum: [
+            "none",
+            "clean-neutral",
+            "cyber-studio",
+            "obsidian-studio",
+            "warm-editorial",
+            "high-contrast-mono",
+          ],
+        },
+        grade_json: {
+          oneOf: [{ type: "string" }, { type: "object" }],
+          description: "Grade override JSON string, file path, or object.",
+        },
+        hflip: { type: "boolean" },
+        sample_time_sec: { type: "number" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ms_extract_depth",
+    description:
+      "Stage 3 CV depth & face tracking: run pure-ONNX RVM VP9 alpha matting (fg_alpha.webm) and 10Hz UltraFace tracking (vision_telemetry.json) with alpha verification.",
+    inputSchema: {
+      type: "object",
+      required: ["slug"],
+      properties: {
+        slug: { type: "string" },
+        input_rel_path: {
+          type: "string",
+          description: "Optional relative path inside ingest/<slug>/ (defaults to master_video_graded.mp4 or master_video.mp4).",
+        },
+        max_side: { type: "number" },
+        fps: { type: "number" },
+        downsample_ratio: { type: "number" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ms_validate",
+    description:
+      "Stage 4 pre-render QA gate: run audit.mjs, Zod schema validation, and MotionCritic (engine='creator' or 'story').",
+    inputSchema: {
+      type: "object",
+      properties: {
+        engine: { type: "string", enum: ["creator", "story"], default: "creator" },
+        manifest_path: { type: "string" },
+        telemetry_path: { type: "string" },
+        vision_telemetry_path: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ms_render_preview",
+    description:
+      "Stage 4 visual proof: render specific keyframe stills and/or a 3x3 contact sheet PNG via Remotion --props=<manifest_path>.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        composition_id: { type: "string", description: "Defaults to MotionStudioV2-9x16 or MotionStudioV2-16x9 based on manifest." },
+        manifest_path: { type: "string" },
+        frames: { type: "array", items: { type: "number" } },
+        contact_sheet: { type: "boolean" },
+        out_dir: { type: "string" },
+        scale: { type: "number" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ms_render_final",
+    description:
+      "Stage 4 final render: export full MP4 with --concurrency=3 and --props=<manifest_path>, then verify codec/duration/resolution via ffprobe.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        composition_id: { type: "string" },
+        manifest_path: { type: "string" },
+        out_path: { type: "string" },
+        concurrency: { type: "number" },
+      },
+      additionalProperties: false,
     },
   },
 ];
@@ -125,7 +253,7 @@ async function handleRequest(req) {
       result: {
         protocolVersion: "2024-11-05",
         capabilities: { tools: {} },
-        serverInfo: { name: "motion-studio-harness", version: "1.5.0" },
+        serverInfo: { name: "motion-studio-harness", version: "2.0.0" },
       },
     });
     return;
@@ -158,26 +286,42 @@ async function handleRequest(req) {
         ]);
         payload = { output: res.stdout.trim() };
       } else if (name === "studio_contact_sheet") {
+        const csArgs = [
+          path.join(ENGINE_ROOT, "tools", "studio-harness", "contact-sheet.mjs"),
+        ];
         if (args.inputVideo) {
-          const outPng = generateContactSheet({
-            inputVideo: args.inputVideo,
-            outputPng: args.outputPng,
-            step: args.step ?? 8,
+          csArgs.push(String(args.inputVideo));
+          if (args.outputPng) csArgs.push(String(args.outputPng));
+          if (args.step !== undefined) csArgs.push(String(args.step));
+          const res = await runProcessAsync(process.execPath, csArgs, {
+            timeoutMs: 120_000,
           });
-          payload = { outputPng: outPng };
+          payload = { output: res.stdout.trim() };
         } else {
-          payload = await renderKeyframesContactSheet({
-            compositionId: args.comp ?? "MotionStudioV2-9x16",
-            outputPng: args.outputPng,
-            scale: args.scale ?? 0.5,
+          csArgs.push(
+            `--comp=${args.comp ?? "MotionStudioV2-9x16"}`,
+            `--scale=${args.scale ?? 0.5}`,
+            "--json"
+          );
+          if (args.outputPng) csArgs.push(`--out=${args.outputPng}`);
+          if (args.props) csArgs.push(`--props=${args.props}`);
+          const res = await runProcessAsync(process.execPath, csArgs, {
+            timeoutMs: 300_000,
           });
+          payload = JSON.parse(res.stdout.trim());
         }
       } else if (name === "studio_profile_render") {
-        payload = await profileRender({
-          compositionId: args.comp ?? "MotionStudioV2-9x16",
-          scale: args.scale ?? 1,
-          budgetMs: args.budgetMs ?? 1500,
+        const profArgs = [
+          path.join(ENGINE_ROOT, "tools", "studio-harness", "profile-render.mjs"),
+          `--comp=${args.comp ?? "MotionStudioV2-9x16"}`,
+          `--scale=${args.scale ?? 1}`,
+          `--budget=${args.budgetMs ?? 1500}`,
+          "--json",
+        ];
+        const res = await runProcessAsync(process.execPath, profArgs, {
+          timeoutMs: 300_000,
         });
+        payload = JSON.parse(res.stdout.trim());
       } else if (name === "studio_render_slice") {
         const comp = args.comp ?? "MotionStudioV2-9x16";
         const startFrame = Number(args.startFrame);
@@ -190,20 +334,36 @@ async function handleRequest(req) {
         );
         fs.mkdirSync(path.dirname(outPath), { recursive: true });
 
-        const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-        const t0 = performance.now();
-        await runProcessAsync(npxCmd, [
-          "remotion",
+        const cliArgs = [
           "render",
           comp,
           outPath,
           `--frames=${startFrame}-${endFrame}`,
           `--scale=${scale}`,
           `--concurrency=${concurrency}`,
-        ]);
+        ];
+        if (args.props) {
+          cliArgs.push(`--props=${path.resolve(ENGINE_ROOT, String(args.props))}`);
+        }
+        const t0 = performance.now();
+        await runRemotionCli(cliArgs, { timeoutMs: 600_000 });
         const durationMs = Math.round(performance.now() - t0);
         const fileSizeBytes = fs.statSync(outPath).size;
         payload = { outPath, durationMs, fileSizeBytes };
+      } else if (name === "ms_project_status") {
+        payload = await msProjectStatus(args);
+      } else if (name === "ms_ingest_media") {
+        payload = await msIngestMedia(args);
+      } else if (name === "ms_grade_and_scopes") {
+        payload = await msGradeAndScopes(args);
+      } else if (name === "ms_extract_depth") {
+        payload = await msExtractDepth(args);
+      } else if (name === "ms_validate") {
+        payload = await msValidate(args);
+      } else if (name === "ms_render_preview") {
+        payload = await msRenderPreview(args);
+      } else if (name === "ms_render_final") {
+        payload = await msRenderFinal(args);
       } else {
         throw new Error(`Unknown tool: ${name}`);
       }

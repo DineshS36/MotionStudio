@@ -168,7 +168,7 @@ export const FxUiShowcase: React.FC<SkillRenderProps<FxUiShowcaseProps>> = ({
             height: "auto",
             boxSizing: "border-box",
             borderRadius: 22,
-            backgroundColor: theme.isLight ? theme.surface : "#0A0F19",
+            backgroundColor: theme.surface,
             border: `${cardBorder}px solid ${theme.border}`,
             boxShadow: `0 28px 66px rgba(0, 0, 0, 0.68), 0 0 34px ${theme.primary}20`,
             overflow: "hidden",
@@ -188,7 +188,7 @@ export const FxUiShowcase: React.FC<SkillRenderProps<FxUiShowcaseProps>> = ({
               borderBottom: `1px solid ${theme.borderSubtle}`,
               backgroundColor: theme.isLight
                 ? "rgba(9, 13, 22, 0.04)"
-                : "rgba(15, 20, 31, 0.96)",
+                : theme.surfaceElevated,
             }}
           >
             <span
@@ -319,7 +319,7 @@ export const FxUiShowcase: React.FC<SkillRenderProps<FxUiShowcaseProps>> = ({
               bottom: -22,
               padding: "10px 16px",
               borderRadius: 12,
-              backgroundColor: theme.isLight ? "#090D16" : "#07090E",
+              backgroundColor: theme.isLight ? "#090D16" : theme.bg,
               border: `1.5px solid ${theme.emerald}`,
               boxShadow: `0 12px 30px rgba(0, 0, 0, 0.7), 0 0 22px ${theme.emerald}33`,
               fontFamily: V2_FONTS.mono,

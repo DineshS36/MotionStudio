@@ -19,6 +19,13 @@ interface SkillRenderProps<P> {
   anchorBottom?: boolean;
 }
 
+function normalizeArrows(input: string): string {
+  return input
+    .replace(/->/g, "→")
+    .replace(/<-/g, "←")
+    .replace(/=>/g, "⇒");
+}
+
 export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> = ({
   props,
   rect,
@@ -33,9 +40,12 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
     props.accentWords.map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ""))
   );
 
-  const lines = props.text.split(/\r?\n/);
+  const lines = normalizeArrows(props.text).split(/\r?\n/);
   const baseFontSize =
     props.fontSize ?? (aspectRatio === "9:16" ? 104 : 112);
+  const eyebrowFontSize =
+    aspectRatio === "9:16" ? 24 : Math.max(20, Math.round(baseFontSize * 0.22));
+  const eyebrowColor = theme.secondary ?? theme.primary;
 
   const eyebrowEnter = spring({
     frame: localFrame,
@@ -68,16 +78,16 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
         <div
           style={{
             fontFamily: V2_FONTS.mono,
-            fontSize: 13,
+            fontSize: eyebrowFontSize,
             fontWeight: 700,
-            letterSpacing: "0.2em",
+            letterSpacing: "0.14em",
             textTransform: "uppercase",
-            color: theme.primary,
+            color: eyebrowColor,
             opacity: eyebrowEnter,
             transform: `translate3d(0px, ${interpolate(eyebrowEnter, [0, 1], [10, 0]).toFixed(1)}px, 0px)`,
           }}
         >
-          {props.eyebrow}
+          {normalizeArrows(props.eyebrow)}
         </div>
       )}
 
@@ -169,7 +179,7 @@ export const FxSpotlightType: React.FC<SkillRenderProps<FxSpotlightTypeProps>> =
             }),
           }}
         >
-          {props.subtext}
+          {normalizeArrows(props.subtext)}
         </div>
       )}
     </div>

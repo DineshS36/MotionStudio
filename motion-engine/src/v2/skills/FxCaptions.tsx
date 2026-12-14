@@ -2,10 +2,15 @@ import React, { useMemo } from "react";
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import type { StudioTelemetry, TelemetryWord } from "../../pipeline";
 import { getActiveCaptionAtFrame } from "../../pipeline";
+import type { SceneBlock } from "../schema/sceneManifest.schema";
 import type { PixelRect } from "../spatial/safeZones";
 import { V2_FONTS, V2ThemePalette } from "../theme/theme.tokens";
 
-export type CaptionStyle = "kinetic-pop" | "terminal-mono" | "editorial-bold";
+export type CaptionStyle =
+  | "kinetic-pop"
+  | "terminal-mono"
+  | "editorial-bold"
+  | "studio-clean";
 
 interface FxCaptionsProps {
   telemetry: StudioTelemetry | null;
@@ -14,6 +19,8 @@ interface FxCaptionsProps {
   maxWordsPerBeat: number;
   theme: V2ThemePalette;
   globalFrame?: number;
+  backgroundMode?: SceneBlock["background"]["mode"];
+  subjectMode?: "full" | "cutout" | "hidden";
 }
 
 interface CaptionDisplayChunk {
@@ -49,6 +56,7 @@ export const FxCaptions: React.FC<FxCaptionsProps> = ({
   maxWordsPerBeat,
   theme,
   globalFrame,
+  backgroundMode,
 }) => {
   const localFrame = useCurrentFrame();
   const frame = globalFrame ?? localFrame;
@@ -109,7 +117,10 @@ export const FxCaptions: React.FC<FxCaptionsProps> = ({
 
   const isTerminal = styleVariant === "terminal-mono";
   const isEditorial = styleVariant === "editorial-bold";
-  const fontSize = isTerminal ? 32 : isEditorial ? 42 : 46;
+  const isStudioClean = styleVariant === "studio-clean";
+  const needsSubtleBacking = isStudioClean && backgroundMode === "original";
+  const singleAccent = theme.secondary ?? theme.primary;
+  const fontSize = isTerminal ? 32 : isEditorial ? 42 : isStudioClean ? 48 : 46;
   const progressRatio = interpolate(
     frame,
     [chunkStartFrame, Math.max(chunkStartFrame + 1, chunkEndFrame)],
@@ -139,20 +150,36 @@ export const FxCaptions: React.FC<FxCaptionsProps> = ({
           flexWrap: "wrap",
           justifyContent: "center",
           alignItems: "center",
-          gap: isTerminal ? "8px 10px" : "8px 14px",
-          padding: isTerminal ? "12px 20px" : "12px 24px",
-          borderRadius: isTerminal ? 12 : 18,
-          backgroundColor: theme.isLight
-            ? "rgba(9, 13, 22, 0.90)"
-            : "rgba(7, 9, 14, 0.86)",
-          border: `1.5px solid ${isTerminal ? theme.emerald : theme.border}`,
-          boxShadow: `0 16px 38px rgba(0, 0, 0, 0.72), 0 0 20px ${theme.primary}22`,
+          gap: isTerminal ? "8px 10px" : isStudioClean ? "6px 14px" : "8px 14px",
+          padding: isStudioClean
+            ? needsSubtleBacking
+              ? "10px 20px"
+              : "6px 10px"
+            : isTerminal
+              ? "12px 20px"
+              : "12px 24px",
+          borderRadius: isStudioClean ? (needsSubtleBacking ? 14 : 0) : isTerminal ? 12 : 18,
+          backgroundColor: isStudioClean
+            ? needsSubtleBacking
+              ? "rgba(14, 17, 23, 0.72)"
+              : "transparent"
+            : theme.isLight
+              ? "rgba(9, 13, 22, 0.90)"
+              : "rgba(7, 9, 14, 0.86)",
+          border: isStudioClean
+            ? "none"
+            : `1.5px solid ${isTerminal ? theme.emerald : theme.border}`,
+          boxShadow: isStudioClean
+            ? needsSubtleBacking
+              ? "0 8px 24px rgba(0, 0, 0, 0.45)"
+              : "none"
+            : `0 16px 38px rgba(0, 0, 0, 0.72), 0 0 20px ${theme.primary}22`,
           transform: `translate3d(0px, ${interpolate(chunkSpring, [0, 1], [14, 0]).toFixed(2)}px, 0px)`,
           opacity: interpolate(chunkSpring, [0, 0.3, 1], [0, 1, 1], {
             extrapolateLeft: "clamp",
             extrapolateRight: "clamp",
           }),
-          overflow: "hidden",
+          overflow: isStudioClean ? "visible" : "hidden",
         }}
       >
         {isTerminal && (
@@ -185,13 +212,24 @@ export const FxCaptions: React.FC<FxCaptionsProps> = ({
                   extrapolateLeft: "clamp",
                   extrapolateRight: "clamp",
                 })
-              : 1;
+              : isStudioClean && isActive
+                ? interpolate(wordPop, [0, 0.45, 1], [0.96, 1.06, 1.03], {
+                    extrapolateLeft: "clamp",
+                    extrapolateRight: "clamp",
+                  })
+                : 1;
 
-          const color = word.isEmphasis
-            ? theme.emerald
-            : isActive
-              ? theme.primary
-              : "#F8FAFC";
+          const color = isStudioClean
+            ? isActive
+              ? singleAccent
+              : theme.isLight && !needsSubtleBacking
+                ? theme.text
+                : "#F1F5F9"
+            : word.isEmphasis
+              ? theme.emerald
+              : isActive
+                ? theme.primary
+                : "#F8FAFC";
 
           return (
             <span
@@ -204,17 +242,20 @@ export const FxCaptions: React.FC<FxCaptionsProps> = ({
                     ? V2_FONTS.body
                     : V2_FONTS.headline,
                 fontSize,
-                fontWeight: isEditorial ? 800 : 900,
+                fontWeight: isEditorial || isStudioClean ? 800 : 900,
                 textTransform: isTerminal ? "none" : "uppercase",
                 letterSpacing: isTerminal ? "0.01em" : "-0.02em",
                 lineHeight: 1.08,
-                color: isTerminal && isActive ? "#07090E" : color,
+                color: isTerminal && isActive ? theme.bg : color,
                 backgroundColor:
                   isTerminal && isActive ? theme.primary : "transparent",
                 padding: isTerminal && isActive ? "2px 8px" : undefined,
                 borderRadius: isTerminal && isActive ? 6 : undefined,
-                textShadow:
-                  !isTerminal && isActive
+                textShadow: isStudioClean
+                  ? theme.isLight && !needsSubtleBacking
+                    ? "0 2px 10px rgba(255, 255, 255, 0.65)"
+                    : "0 4px 18px rgba(0, 0, 0, 0.90), 0 1px 3px rgba(0, 0, 0, 0.95)"
+                  : !isTerminal && isActive
                     ? `0 0 18px ${color}99, 0 4px 14px rgba(0,0,0,0.9)`
                     : "0 4px 12px rgba(0,0,0,0.85)",
                 transform: `scale(${scale.toFixed(4)})`,

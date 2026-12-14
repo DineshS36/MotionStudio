@@ -11,6 +11,7 @@ import {
   SceneManifestSchema,
   VisionTelemetrySchema,
 } from "../schema/sceneManifest.schema";
+import { resolveV2Theme } from "../theme/theme.tokens";
 import {
   checkRectCollisions,
   resolveCrownOverlapRect,
@@ -690,6 +691,257 @@ function testMouthAwareCaptionsAndCrownOverlap(): void {
   assert.strictEqual(crownRect.x + crownRect.width / 2, 540);
 }
 
+function testStoryProfileDecoupledRules(): void {
+  const warmSvg = `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="#FF6B00" /></svg>`;
+  assert.strictEqual(sanitizeSvg(warmSvg).valid, false, "Default creator sanitizer must reject orange");
+  assert.strictEqual(
+    sanitizeSvg(warmSvg, { enforceNoOrange: false }).valid,
+    true,
+    "Story sanitizer with enforceNoOrange:false must allow warm accents"
+  );
+  const stillRejectsScript = `<svg viewBox="0 0 100 100"><script>alert(1)</script><circle cx="50" cy="50" r="30" fill="#FF6B00" /></svg>`;
+  assert.strictEqual(
+    sanitizeSvg(stillRejectsScript, { enforceNoOrange: false }).valid,
+    false,
+    "XSS <script> must stay blocked even when enforceNoOrange is false"
+  );
+
+  const creatorTheme = resolveV2Theme("cyber-obsidian", "#FF6B00");
+  assert.strictEqual(creatorTheme.primary, "#00F0FF");
+  const storyTheme = resolveV2Theme("cyber-obsidian", "#FF6B00", { enforceNoOrange: false });
+  assert.strictEqual(storyTheme.primary, "#FF6B00");
+
+  const storyManifest: SceneManifest = {
+    schemaVersion: SCENE_MANIFEST_SCHEMA_VERSION,
+    meta: {
+      projectId: "story-mode-decouple-test",
+      title: "Narrative Story Test",
+      mode: "pure-motion",
+      aspectRatio: "16:9",
+      platformTarget: "yt-long",
+      fps: 30,
+      durationFrames: 240,
+    },
+    inputs: {
+      ambientBedVolume: 0.07,
+    },
+    theme: {
+      preset: "cyber-obsidian",
+      accentOverride: "#F97316",
+    },
+    captions: {
+      enabled: true,
+      style: "editorial-bold",
+      maxWordsPerBeat: 4,
+    },
+    scenes: [
+      {
+        id: "slow-story-scene",
+        startFrame: 0,
+        endFrame: 240,
+        background: { mode: "studio-dark", blurPx: 10, vignette: 0.5 },
+        camera: { motion: "slow-push", intensity: 0.8, reactToAudioEnergy: false },
+        transitionIn: "hard-cut",
+        sfxCues: [{ frameOffset: 0, assetId: "riser-swoosh", volume: 0.7 }],
+        layers: [
+          {
+            id: "delayed-story-diagram",
+            skill: "fx-svg-diagram",
+            zPlane: "HUD_PLANE",
+            placementIntent: "center-stage",
+            enterFrameOffset: 60, // 2.0s slow intro + 6.0s hold after
+            props: {
+              kind: "custom-svg",
+              direction: "horizontal",
+              nodes: [],
+              edges: [],
+              chartData: [],
+              customSvg: warmSvg,
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const creatorEval = evaluateMotionCritic(storyManifest);
+  assert.strictEqual(creatorEval.verdict, "FAIL");
+  const creatorRules = new Set(creatorEval.fixList.map((f) => f.ruleId));
+  assert.ok(creatorRules.has("HOOK_VELOCITY"));
+  assert.ok(creatorRules.has("FLAT_STRETCH"));
+  assert.ok(creatorRules.has("BRAND_AND_SVG_GUARD"));
+
+  const storyEval = evaluateMotionCritic(storyManifest, { profile: "story" });
+  assert.strictEqual(
+    storyEval.verdict,
+    "PASS",
+    `Story profile should pass relaxed color/pacing: ${JSON.stringify(storyEval.fixList)}`
+  );
+  assert.strictEqual(storyEval.metrics.hookFirstBeatSec, 2);
+  assert.strictEqual(storyEval.metrics.maxFlatStretchSec, 6);
+}
+
+function testObsidianCobaltThemeAndEngine1Rules(): void {
+  // 1. Validate obsidian-cobalt tokens & schema + studio-clean caption style
+  const cobaltTheme = resolveV2Theme("obsidian-cobalt");
+  assert.strictEqual(cobaltTheme.bg, "#0E1117");
+  assert.strictEqual(cobaltTheme.studioMid, "#182030");
+  assert.strictEqual(cobaltTheme.surface, "#131A26");
+  assert.strictEqual(cobaltTheme.primary, "#3B82F6");
+  assert.strictEqual(cobaltTheme.secondary, "#38BDF8");
+  assert.strictEqual(cobaltTheme.ice, "#E0F2FE");
+  assert.strictEqual(cobaltTheme.text, "#F1F5F9");
+  assert.strictEqual(cobaltTheme.textMuted, "#94A3B8");
+  assert.strictEqual(cobaltTheme.isLight, false);
+
+  const cobaltManifest: SceneManifest = {
+    schemaVersion: SCENE_MANIFEST_SCHEMA_VERSION,
+    meta: {
+      projectId: "obsidian-cobalt-valid",
+      title: "Obsidian Cobalt Studio Proof",
+      mode: "hybrid",
+      aspectRatio: "9:16",
+      platformTarget: "ig-reels",
+      fps: 30,
+      durationFrames: 120,
+    },
+    inputs: {
+      defaultFaceBBox: { x: 0.36, y: 0.32, width: 0.24, height: 0.18 },
+      ambientBedVolume: 0.07,
+    },
+    theme: { preset: "obsidian-cobalt" },
+    captions: { enabled: true, style: "studio-clean", maxWordsPerBeat: 3 },
+    scenes: [
+      {
+        id: "s1-cutout",
+        startFrame: 0,
+        endFrame: 60,
+        subjectMode: "cutout",
+        background: { mode: "studio-dark", blurPx: 14, vignette: 0.5 },
+        camera: { motion: "slow-push", intensity: 0.8, reactToAudioEnergy: false },
+        transitionIn: "hard-cut",
+        sfxCues: [{ frameOffset: 0, assetId: "riser-swoosh", volume: 0.75 }],
+        layers: [
+          {
+            id: "s1-title",
+            skill: "fx-spotlight-type",
+            zPlane: "MID_PLANE",
+            placementIntent: "top-stage",
+            enterFrameOffset: 0,
+            props: {
+              eyebrow: "OBSIDIAN COBALT",
+              text: "TALK → ACTION",
+              accentWords: ["ACTION"],
+              align: "center",
+              glow: true,
+            },
+          },
+        ],
+      },
+      {
+        id: "s2-hidden-contrast",
+        startFrame: 60,
+        endFrame: 120,
+        subjectMode: "hidden",
+        background: { mode: "contrast-cut", blurPx: 0, vignette: 0.1 },
+        camera: { motion: "static", intensity: 1, reactToAudioEnergy: false },
+        transitionIn: "hard-cut",
+        sfxCues: [{ frameOffset: 0, assetId: "impact-sub", volume: 0.8 }],
+        layers: [
+          {
+            id: "s2-bento",
+            skill: "fx-bento-grid",
+            zPlane: "MID_PLANE",
+            placementIntent: "center-stage",
+            enterFrameOffset: 0,
+            props: {
+              columns: 2,
+              cards: [
+                { title: "THEME", value: "COBALT", span: 1 },
+                { title: "STYLE", value: "CLEAN", span: 1 },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  assert.strictEqual(SceneManifestSchema.safeParse(cobaltManifest).success, true);
+  const passReport = evaluateMotionCritic(cobaltManifest);
+  assert.strictEqual(
+    passReport.verdict,
+    "PASS",
+    `Expected obsidian-cobalt manifest to pass: ${JSON.stringify(passReport.fixList)}`
+  );
+
+  // 2. CUTOUT_LIGHT_BG_MISMATCH catches contrast-cut and slate-contrast cutouts in creator profile
+  const contrastCutoutManifest: SceneManifest = {
+    ...cobaltManifest,
+    scenes: [
+      {
+        ...cobaltManifest.scenes[0],
+        background: { mode: "contrast-cut", blurPx: 0, vignette: 0.1 },
+      },
+      cobaltManifest.scenes[1],
+    ],
+  };
+  const contrastCutoutReport = evaluateMotionCritic(contrastCutoutManifest);
+  assert.strictEqual(contrastCutoutReport.verdict, "FAIL");
+  assert.ok(
+    contrastCutoutReport.fixList.some(
+      (f) => f.ruleId === "CUTOUT_LIGHT_BG_MISMATCH" && f.severity === "ERROR"
+    ),
+    "Expected CUTOUT_LIGHT_BG_MISMATCH ERROR on contrast-cut + cutout"
+  );
+
+  const slateThemeCutoutManifest: SceneManifest = {
+    ...cobaltManifest,
+    theme: { preset: "slate-contrast" },
+  };
+  const slateCutoutReport = evaluateMotionCritic(slateThemeCutoutManifest);
+  assert.strictEqual(slateCutoutReport.verdict, "FAIL");
+  assert.ok(
+    slateCutoutReport.fixList.some(
+      (f) => f.ruleId === "CUTOUT_LIGHT_BG_MISMATCH" && f.severity === "ERROR"
+    ),
+    "Expected CUTOUT_LIGHT_BG_MISMATCH ERROR on slate-contrast theme + cutout"
+  );
+
+  // 3. SCENE_TIMELINE_COVERAGE catches uncovered frame gaps (start, middle, end) and delayed hidden scenes
+  const gapAndEmptyHiddenManifest: SceneManifest = {
+    ...cobaltManifest,
+    scenes: [
+      {
+        ...cobaltManifest.scenes[0],
+        startFrame: 5, // start gap [0, 5)
+        endFrame: 50,
+      },
+      {
+        ...cobaltManifest.scenes[1],
+        startFrame: 60, // middle gap [50, 60)
+        endFrame: 110, // end gap [110, 120)
+        layers: [
+          {
+            ...cobaltManifest.scenes[1].layers[0],
+            enterFrameOffset: 4, // empty hidden frame risk
+          },
+        ],
+      },
+    ],
+  };
+  const coverageReport = evaluateMotionCritic(gapAndEmptyHiddenManifest);
+  assert.strictEqual(coverageReport.verdict, "FAIL");
+  const covIssues = coverageReport.fixList.filter(
+    (f) => f.ruleId === "SCENE_TIMELINE_COVERAGE" && f.severity === "ERROR"
+  );
+  assert.strictEqual(
+    covIssues.length,
+    4,
+    `Expected 4 SCENE_TIMELINE_COVERAGE errors (start, mid, end, empty hidden), got ${JSON.stringify(covIssues)}`
+  );
+}
+
 export function runPhase2Tests(): void {
   const tests: Array<[string, () => void]> = [
     ["testSchemaValidation", testSchemaValidation],
@@ -700,6 +952,8 @@ export function runPhase2Tests(): void {
     ["testBgPlaneDoesNotSatisfyFlatStretch", testBgPlaneDoesNotSatisfyFlatStretch],
     ["testAudioDefaultsAndSoftSpeechSfxRules", testAudioDefaultsAndSoftSpeechSfxRules],
     ["testMouthAwareCaptionsAndCrownOverlap", testMouthAwareCaptionsAndCrownOverlap],
+    ["testStoryProfileDecoupledRules", testStoryProfileDecoupledRules],
+    ["testObsidianCobaltThemeAndEngine1Rules", testObsidianCobaltThemeAndEngine1Rules],
   ];
 
   for (const [name, fn] of tests) {

@@ -1,9 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
-import { validateTelemetry } from "../../src/pipeline";
+import { safeValidateTelemetry } from "../../src/pipeline";
 import { DEMO_MANIFEST_16X9 } from "../../src/v2/examples/demoManifest.16x9";
 import { DEMO_MANIFEST_9X16 } from "../../src/v2/examples/demoManifest.9x16";
-import { CriticReport, evaluateMotionCritic } from "../../src/v2/critic/motionCritic";
+import {
+  VisionTelemetry,
+  VisionTelemetrySchema,
+} from "../../src/v2/schema/sceneManifest.schema";
+import {
+  CriticProfile,
+  CriticReport,
+  evaluateMotionCritic,
+} from "../../src/v2/critic/motionCritic";
 
 interface NamedTarget {
   name: string;
@@ -56,13 +64,52 @@ function main(): void {
 
   const manifestArg = getArgValue(args, "--manifest");
   const telemetryArg = getArgValue(args, "--telemetry");
+  const visionArg = getArgValue(args, "--vision");
+  const profileArg = getArgValue(args, "--profile");
+  const allowOrange = args.indexOf("--allow-orange") !== -1;
   const asJson = args.indexOf("--json") !== -1;
 
-  const telemetry = telemetryArg
-    ? validateTelemetry(
-        JSON.parse(fs.readFileSync(path.resolve(engineRoot, telemetryArg), "utf8"))
-      )
-    : null;
+  const profile: CriticProfile =
+    profileArg === "story" ? "story" : "creator";
+
+  const zodErrors: string[] = [];
+  let telemetry = null;
+  let telemetryValid: boolean | null = null;
+  if (telemetryArg) {
+    const absTel = path.resolve(engineRoot, telemetryArg);
+    const parsedTel = safeValidateTelemetry(
+      JSON.parse(fs.readFileSync(absTel, "utf8"))
+    );
+    telemetryValid = parsedTel.success;
+    if (parsedTel.success) {
+      telemetry = parsedTel.data;
+    } else {
+      for (const issue of parsedTel.error.issues) {
+        zodErrors.push(
+          `telemetry.${issue.path.join(".") || "root"}: ${issue.message}`
+        );
+      }
+    }
+  }
+
+  let visionTelemetry: VisionTelemetry | null = null;
+  let visionValid: boolean | null = null;
+  if (visionArg) {
+    const absVis = path.resolve(engineRoot, visionArg);
+    const parsedVis = VisionTelemetrySchema.safeParse(
+      JSON.parse(fs.readFileSync(absVis, "utf8"))
+    );
+    visionValid = parsedVis.success;
+    if (parsedVis.success) {
+      visionTelemetry = parsedVis.data;
+    } else {
+      for (const issue of parsedVis.error.issues) {
+        zodErrors.push(
+          `vision.${issue.path.join(".") || "root"}: ${issue.message}`
+        );
+      }
+    }
+  }
 
   const targets: NamedTarget[] = manifestArg
     ? [
@@ -82,19 +129,42 @@ function main(): void {
     target: t.name,
     report: evaluateMotionCritic(t.manifest, {
       telemetry,
+      visionTelemetry,
       knownSfxAssets: knownSfx,
+      profile,
+      enforceNoOrange: allowOrange ? false : undefined,
     }),
   }));
 
   if (asJson) {
-    console.log(JSON.stringify(results, null, 2));
+    if (manifestArg || telemetryArg || visionArg || profileArg) {
+      console.log(
+        JSON.stringify(
+          {
+            profile,
+            telemetryValid,
+            visionValid,
+            zodErrors,
+            results,
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      console.log(JSON.stringify(results, null, 2));
+    }
   } else {
+    if (zodErrors.length > 0) {
+      console.error("Schema errors:\n  " + zodErrors.join("\n  "));
+    }
     for (const r of results) {
       printHumanReport(r.target, r.report);
     }
   }
 
-  const failed = results.some((r) => r.report.verdict !== "PASS");
+  const failed =
+    zodErrors.length > 0 || results.some((r) => r.report.verdict !== "PASS");
   process.exit(failed ? 1 : 0);
 }
 

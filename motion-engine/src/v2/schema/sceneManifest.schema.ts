@@ -60,24 +60,29 @@ export const SceneManifestMetaSchema = z.object({
 export const SceneManifestInputsSchema = z.object({
   telemetryPath: z.string().min(1).optional(),
   masterVideoPath: z.string().min(1).optional(),
+  sourceVideoPath: z.string().min(1).optional(),
   masterAudioPath: z.string().min(1).optional(),
   ambientBedPath: z.string().min(1).optional(),
   ambientBedVolume: z.number().min(0).max(1).default(0.07),
   visionTelemetryPath: z.string().min(1).nullable().optional(),
   alphaMaskVideoPath: z.string().min(1).nullable().optional(),
   foregroundAlphaVideoPath: z.string().optional(),
+  fgAlphaPath: z.string().min(1).nullable().optional(),
   defaultFaceBBox: NormalizedRectSchema.optional(),
 });
 
 export const SceneManifestThemeSchema = z.object({
-  preset: z.enum(["cyber-obsidian", "slate-contrast"]).default("cyber-obsidian"),
+  preset: z
+    .enum(["cyber-obsidian", "slate-contrast", "obsidian-cobalt"])
+    .default("cyber-obsidian"),
   accentOverride: z.string().optional(),
+  enforceNoOrange: z.boolean().optional(),
 });
 
 export const SceneManifestCaptionsSchema = z.object({
   enabled: z.boolean().default(true),
   style: z
-    .enum(["kinetic-pop", "terminal-mono", "editorial-bold"])
+    .enum(["kinetic-pop", "terminal-mono", "editorial-bold", "studio-clean"])
     .default("kinetic-pop"),
   maxWordsPerBeat: z.number().int().min(1).max(8).default(4),
 });

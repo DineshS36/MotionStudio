@@ -29,6 +29,7 @@ export const FxBentoGrid: React.FC<SkillRenderProps<FxBentoGridProps>> = ({
   const { fps } = useVideoConfig();
   const cols = aspectRatio === "9:16" ? Math.min(2, props.columns) : props.columns;
   const sweepDeg = (localFrame * 3.5) % 360;
+  const isCobalt = theme.preset === "obsidian-cobalt";
 
   return (
     <div
@@ -37,6 +38,7 @@ export const FxBentoGrid: React.FC<SkillRenderProps<FxBentoGridProps>> = ({
         height: rect.height,
         display: "flex",
         flexDirection: "column",
+        justifyContent: "center",
         gap: 14,
       }}
     >
@@ -48,7 +50,7 @@ export const FxBentoGrid: React.FC<SkillRenderProps<FxBentoGridProps>> = ({
             fontWeight: 700,
             letterSpacing: "0.14em",
             textTransform: "uppercase",
-            color: theme.primary,
+            color: theme.secondary ?? theme.primary,
           }}
         >
           {props.title}
@@ -57,11 +59,12 @@ export const FxBentoGrid: React.FC<SkillRenderProps<FxBentoGridProps>> = ({
 
       <div
         style={{
-          flex: 1,
+          flex: rect.height <= 260 ? 1 : "0 1 auto",
           display: "grid",
           gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
           gap: 14,
-          alignContent: "stretch",
+          alignContent: "center",
+          alignItems: "stretch",
         }}
       >
         {props.cards.map((card, idx) => {
@@ -77,23 +80,26 @@ export const FxBentoGrid: React.FC<SkillRenderProps<FxBentoGridProps>> = ({
             extrapolateRight: "clamp",
           });
 
+          const enforceNoOrange = theme.enforceNoOrange !== false;
           const accent =
-            card.accent && !isBannedOrangeColor(card.accent)
+            card.accent && (!enforceNoOrange || !isBannedOrangeColor(card.accent))
               ? card.accent
               : idx % 3 === 0
                 ? theme.primary
                 : idx % 3 === 1
-                  ? theme.emerald
-                  : theme.violet;
+                  ? theme.secondary ?? theme.emerald
+                  : theme.ice ?? theme.violet;
 
           return (
             <div
               key={`${card.title}-${idx}`}
               style={{
                 gridColumn: `span ${Math.min(cols, card.span)}`,
-                padding: 2,
+                padding: isCobalt ? 1.5 : 2,
                 borderRadius: 20,
-                background: `linear-gradient(${sweepDeg + idx * 45}deg, ${accent}66, rgba(255,255,255,0.08) 45%, ${theme.violet}44)`,
+                background: isCobalt
+                  ? `linear-gradient(${sweepDeg + idx * 45}deg, ${accent}80, ${theme.borderSubtle} 48%, ${theme.ice ?? theme.violet}33)`
+                  : `linear-gradient(${sweepDeg + idx * 45}deg, ${accent}66, rgba(255,255,255,0.08) 45%, ${theme.violet}44)`,
                 boxShadow: `0 18px 42px rgba(0, 0, 0, 0.55)`,
                 opacity,
                 transform: `scale(${scale.toFixed(4)})`,
@@ -103,13 +109,15 @@ export const FxBentoGrid: React.FC<SkillRenderProps<FxBentoGridProps>> = ({
                 style={{
                   width: "100%",
                   height: "100%",
+                  minHeight: 112,
+                  boxSizing: "border-box",
                   borderRadius: 18,
                   padding: aspectRatio === "9:16" ? "16px 18px" : "20px 22px",
-                  backgroundColor: theme.isLight ? theme.surface : "#0B101B",
+                  backgroundColor: theme.surface,
                   display: "flex",
                   flexDirection: "column",
-                  justifyContent: "space-between",
-                  gap: 8,
+                  justifyContent: card.subtitle ? "space-between" : "center",
+                  gap: card.subtitle ? 10 : 8,
                 }}
               >
                 <div

@@ -31,7 +31,10 @@ export const TelemetryCutConfigSchema = z.object({
   gradePreset: z.string().min(1).optional(),
 });
 
+export const TelemetryProfileSchema = z.enum(["creator-cam", "narrative-vo"]);
+
 export const TelemetryProcessingMetaSchema = z.object({
+  profile: TelemetryProfileSchema.optional(),
   denoiseEngine: z.string().min(1),
   vadEngine: z.string().min(1),
   asrModel: z.string().min(1),
@@ -68,6 +71,7 @@ export const TelemetryCutSchema = z
 export const TelemetryWordSchema = z
   .object({
     id: z.number().int().min(0),
+    wordId: z.string().min(1).optional(),
     text: z.string().min(1),
     startMs: z.number().min(0),
     endMs: z.number().min(0),
@@ -117,6 +121,7 @@ export const StudioTelemetrySchema = z.object({
   audioEnvelope: TelemetryAudioEnvelopeSchema,
 });
 
+export type TelemetryProfile = z.infer<typeof TelemetryProfileSchema>;
 export type TelemetrySource = z.infer<typeof TelemetrySourceSchema>;
 export type TelemetryCutConfig = z.infer<typeof TelemetryCutConfigSchema>;
 export type TelemetryProcessingMeta = z.infer<typeof TelemetryProcessingMetaSchema>;

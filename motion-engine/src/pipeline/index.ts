@@ -9,6 +9,7 @@ export {
   TelemetryCutSchema,
   TelemetryMediaTypeSchema,
   TelemetryProcessingMetaSchema,
+  TelemetryProfileSchema,
   TelemetrySourceSchema,
   TelemetryWordSchema,
 } from "./telemetry.schema";
@@ -21,6 +22,7 @@ export type {
   TelemetryCut,
   TelemetryCutConfig,
   TelemetryProcessingMeta,
+  TelemetryProfile,
   TelemetrySource,
   TelemetryWord,
 } from "./telemetry.schema";
@@ -32,6 +34,8 @@ export {
   getEnergyAtFrame,
   isEmphasisFrame,
   msToFrame,
+  resolveWordTriggerFrame,
   safeValidateTelemetry,
   validateTelemetry,
 } from "./telemetry.loader";
+export type { WordTriggerSelector } from "./telemetry.loader";

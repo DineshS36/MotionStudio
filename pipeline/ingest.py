@@ -102,13 +102,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--tts-text",
         type=str,
         default=None,
-        help="Optional narration text to synthesize via tts_adapter in --mode voiceover when --input is omitted.",
+        help="Optional narration text to synthesize via tts_adapter in --mode voiceover / --profile narrative-vo when --input is omitted.",
+    )
+    parser.add_argument(
+        "--scratch-tts",
+        nargs="?",
+        const="__USE_TTS_TEXT__",
+        default=None,
+        help="Optional scratch narration text to synthesize via tts_adapter.py (or flag using --tts-text).",
     )
     parser.add_argument(
         "--tts-backend",
         choices=["auto", "kokoro", "edge-tts", "windows-sapi"],
         default="auto",
-        help="TTS backend when --tts-text is used (default: auto).",
+        help="TTS backend when --tts-text or --scratch-tts is used (default: auto).",
     )
     parser.add_argument(
         "--tts-voice",
@@ -117,12 +124,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional voice identifier for --tts-backend.",
     )
     parser.add_argument(
+        "--slug",
+        type=str,
+        default=None,
+        help="Optional output project slug (default: derived from input filename or TTS prompt).",
+    )
+    parser.add_argument(
         "--out-dir",
         type=Path,
         default=None,
         help="Output directory (default: motion-engine/public/ingest/<slug>).",
     )
     parser.add_argument("--fps", type=int, default=30, help="Target constant frame rate (default: 30).")
+    parser.add_argument(
+        "--profile",
+        choices=["creator-cam", "narrative-vo"],
+        default="creator-cam",
+        help="Pipeline profile: creator-cam (default talking-head spine) or narrative-vo (breath-preserving audio/VO spine).",
+    )
     parser.add_argument(
         "--mode",
         choices=["talking-head", "voiceover"],
@@ -160,10 +179,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remove isolated filler words (um/uh/er) <true|false> (default: true).",
     )
     parser.add_argument(
+        "--no-auto-cut",
+        action="store_true",
+        help="Disable automatic silence & filler cutting to preserve natural narrative pauses (still honors --exclude-ranges).",
+    )
+    parser.add_argument(
         "--max-pause-ms",
         type=int,
-        default=350,
-        help="Maximum natural pause kept intact in ms (default: 350).",
+        default=None,
+        help="Maximum natural pause kept intact in ms (default: 350 for creator-cam, 900 for narrative-vo).",
     )
     parser.add_argument(
         "--pad-lead-ms",
@@ -241,9 +265,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
     """Execute the full Phase 1 pipeline and return the compiled studio_telemetry dict."""
+    profile = getattr(args, "profile", "creator-cam") or "creator-cam"
+    if profile not in {"creator-cam", "narrative-vo"}:
+        raise ValueError(f"--profile must be 'creator-cam' or 'narrative-vo', got {profile!r}")
+
+    default_pause_ms = 900 if profile == "narrative-vo" else 350
+    raw_max_pause = getattr(args, "max_pause_ms", None)
+    max_pause_ms = default_pause_ms if raw_max_pause is None else int(raw_max_pause)
+
+    no_auto_cut = bool(getattr(args, "no_auto_cut", False))
+    effective_cut_silence = False if no_auto_cut else bool(args.cut_silence)
+    effective_cut_fillers = False if no_auto_cut else bool(args.cut_fillers)
+
     if args.fps <= 0:
         raise ValueError(f"--fps must be positive, got {args.fps}")
-    if args.max_pause_ms < 0 or args.pad_lead_ms < 0 or args.pad_tail_ms < 0 or args.crossfade_ms < 0:
+    if max_pause_ms < 0 or args.pad_lead_ms < 0 or args.pad_tail_ms < 0 or args.crossfade_ms < 0:
         raise ValueError("Timing parameters (--max-pause-ms, --pad-*-ms, --crossfade-ms) must be >= 0.")
     if args.max_caption_words < 1:
         raise ValueError("--max-caption-words must be >= 1.")
@@ -253,31 +289,40 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(f"--target-lufs out of safe broadcast range (-36..-5): {args.target_lufs}")
 
     exclude_ranges_ms = parse_exclude_ranges(args.exclude_ranges)
-    grade_overrides = load_grade_overrides(args.grade_json) or {}
-    if args.hflip:
-        grade_overrides["hflip"] = True
     grade_filter = ""
-    if (args.grade_preset and args.grade_preset != "none") or grade_overrides:
-        grade_spec = resolve_grade_spec(preset=args.grade_preset, overrides=grade_overrides or None)
-        grade_filter = build_grade_filtergraph(grade_spec)
+    if profile != "narrative-vo":
+        grade_overrides = load_grade_overrides(args.grade_json) or {}
+        if args.hflip:
+            grade_overrides["hflip"] = True
+        if (args.grade_preset and args.grade_preset != "none") or grade_overrides:
+            grade_spec = resolve_grade_spec(preset=args.grade_preset, overrides=grade_overrides or None)
+            grade_filter = build_grade_filtergraph(grade_spec)
 
     repo_root = Path(__file__).resolve().parent.parent
     public_root = _detect_public_root(repo_root)
 
+    raw_scratch = getattr(args, "scratch_tts", None)
+    tts_prompt = args.tts_text if raw_scratch in {None, "__USE_TTS_TEXT__"} else raw_scratch
+    if raw_scratch == "__USE_TTS_TEXT__" and not tts_prompt:
+        raise ValueError("--scratch-tts used without text; provide --scratch-tts \"<text>\" or --tts-text \"<text>\".")
+
     with tempfile.TemporaryDirectory(prefix="motionstudio_ingest_") as tmp_str:
         work_dir = Path(tmp_str)
+        requested_slug = getattr(args, "slug", None)
 
         if args.input is not None:
             input_path = args.input.resolve()
-            slug = _slugify(input_path.stem)
-        elif args.tts_text and args.mode == "voiceover":
-            slug = _slugify(args.tts_text[:32])
+            slug = _slugify(requested_slug) if requested_slug else _slugify(input_path.stem)
+        elif tts_prompt and (args.mode == "voiceover" or profile == "narrative-vo"):
+            slug = _slugify(requested_slug) if requested_slug else _slugify(tts_prompt[:32])
             tts = get_tts_backend(args.tts_backend)
             tts_wav = work_dir / f"{slug}_tts.wav"
-            tts.synthesize(args.tts_text, tts_wav, voice=args.tts_voice)
+            tts.synthesize(tts_prompt, tts_wav, voice=args.tts_voice)
             input_path = tts_wav
         else:
-            raise ValueError("Provide --input <path_to_mp4_or_wav> (or --tts-text with --mode voiceover).")
+            raise ValueError(
+                "Provide --input <path_to_media> (or --tts-text / --scratch-tts with --mode voiceover or --profile narrative-vo)."
+            )
 
         if args.out_dir is not None:
             out_dir = args.out_dir.resolve()
@@ -292,7 +337,8 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
         if not probe.has_audio:
             raise RuntimeError(f"Input media has no audio stream: {input_path}")
 
-        include_video = probe.has_video and args.mode != "voiceover"
+        include_video = probe.has_video and args.mode != "voiceover" and profile != "narrative-vo"
+        effective_mode = "voiceover" if (args.mode == "voiceover" or profile == "narrative-vo") else "talking-head"
 
         raw_48k_wav = work_dir / "raw_48k.wav"
         clean_voice_wav = out_dir / "clean_voice.wav"
@@ -316,11 +362,11 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
 
         # 2. Downsample cleaned audio to 16kHz for Silero VAD & faster-whisper word alignment
         downsample_wav(clean_voice_wav, clean_16k_wav, sample_rate=16000)
-        vad_intervals = detect_speech_vad(clean_16k_wav, max_pause_ms=args.max_pause_ms)
+        vad_intervals = detect_speech_vad(clean_16k_wav, max_pause_ms=max_pause_ms)
         raw_words = transcribe_words(
             clean_16k_wav,
             model_name=args.whisper_model,
-            max_pause_ms=args.max_pause_ms,
+            max_pause_ms=max_pause_ms,
         )
 
         # 3. Build deterministic, frame-aligned Edit Decision List
@@ -330,9 +376,9 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
             raw_words=raw_words,
             has_video=include_video,
             fps=float(args.fps),
-            cut_silence=args.cut_silence,
-            cut_fillers=args.cut_fillers,
-            max_pause_ms=args.max_pause_ms,
+            cut_silence=effective_cut_silence,
+            cut_fillers=effective_cut_fillers,
+            max_pause_ms=max_pause_ms,
             pad_lead_ms=args.pad_lead_ms,
             pad_tail_ms=args.pad_tail_ms,
             crossfade_ms=args.crossfade_ms,
@@ -367,11 +413,11 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
 
         # 6. Remap timestamps, analyze RMS energy & emphasis peaks, and write telemetry
         cut_config: dict[str, Any] = {
-            "mode": args.mode,
+            "mode": effective_mode,
             "denoise": args.denoise,
-            "cutSilence": args.cut_silence,
-            "cutFillers": args.cut_fillers,
-            "maxPauseMs": args.max_pause_ms,
+            "cutSilence": effective_cut_silence,
+            "cutFillers": effective_cut_fillers,
+            "maxPauseMs": max_pause_ms,
             "padLeadMs": args.pad_lead_ms,
             "padTailMs": args.pad_tail_ms,
             "crossfadeMs": args.crossfade_ms,
@@ -380,7 +426,7 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
         }
         if exclude_ranges_ms:
             cut_config["excludeRanges"] = [list(r) for r in exclude_ranges_ms]
-        if args.grade_preset and args.grade_preset != "none":
+        if profile != "narrative-vo" and args.grade_preset and args.grade_preset != "none":
             cut_config["gradePreset"] = args.grade_preset
 
         telemetry = compile_telemetry(
@@ -398,9 +444,10 @@ def run_ingest(args: argparse.Namespace) -> dict[str, Any]:
             fps=args.fps,
             cut_config=cut_config,
             max_caption_words=args.max_caption_words,
+            profile=profile,
         )
 
-        if getattr(args, "extract_vision", False) and include_video and master_video_mp4 is not None:
+        if profile != "narrative-vo" and getattr(args, "extract_vision", False) and include_video and master_video_mp4 is not None:
             run_vision_pipeline(
                 input_path=master_video_mp4,
                 out_dir=out_dir,
@@ -418,6 +465,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     telemetry = run_ingest(args)
     summary = {
         "schemaVersion": telemetry["schemaVersion"],
+        "profile": telemetry["processingMeta"].get("profile", "creator-cam"),
         "inputFile": telemetry["source"]["inputFile"],
         "originalDurationMs": telemetry["source"]["originalDurationMs"],
         "cutDurationMs": telemetry["source"]["cutDurationMs"],

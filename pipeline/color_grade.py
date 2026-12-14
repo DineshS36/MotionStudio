@@ -67,6 +67,21 @@ GRADE_PRESETS: dict[str, dict[str, Any]] = {
         "vignette": 0.22,
         "hflip": False,
     },
+    "obsidian-studio": {
+        "exposure": 0.0,
+        "contrast": 1.04,
+        "saturation": 0.96,
+        "gamma": 1.04,
+        "shadows": [-0.015, -0.015, 0.025],
+        "midtones": [0.005, -0.035, 0.015],
+        "highlights": [0.0, -0.018, 0.012],
+        "curves": {"master": "0/0 0.06/0.065 0.28/0.30 0.72/0.77 0.94/0.95 1/1"},
+        "lut_path": None,
+        "denoise_strength": 0.22,
+        "sharpen": 0.54,
+        "vignette": 0.12,
+        "hflip": False,
+    },
     "warm-editorial": {
         "exposure": 0.01,
         "contrast": 1.07,
@@ -377,13 +392,27 @@ def load_grade_overrides(raw_or_path: Optional[str]) -> Optional[dict[str, Any]]
     return data
 
 
+def _resolve_ingest_dir(slug: str) -> Path:
+    repo_root = Path(__file__).resolve().parent.parent
+    engine_public = repo_root / "motion-engine" / "public"
+    public_root = engine_public if engine_public.is_dir() else (repo_root / "public")
+    clean_slug = slug.strip().lower().replace(" ", "-")
+    return public_root / "ingest" / clean_slug
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="color_grade.py",
         description="MotionStudio Phase 2.5 deterministic FFmpeg color grading engine.",
     )
-    parser.add_argument("--input", type=Path, required=True, help="Input video file.")
-    parser.add_argument("--output", type=Path, required=True, help="Graded output video file.")
+    parser.add_argument(
+        "--slug",
+        type=str,
+        default=None,
+        help="Optional project slug under motion-engine/public/ingest/<slug>/ (auto-resolves input, graded output, and before_after.jpg).",
+    )
+    parser.add_argument("--input", type=Path, default=None, help="Input video file.")
+    parser.add_argument("--output", type=Path, default=None, help="Graded output video file.")
     parser.add_argument(
         "--preset",
         choices=["none", *GRADE_PRESETS.keys()],
@@ -409,6 +438,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional output JPEG path for side-by-side before | after comparison.",
     )
     parser.add_argument(
+        "--no-compare",
+        action="store_true",
+        help="Skip writing default before_after.jpg when using --slug.",
+    )
+    parser.add_argument(
         "--compare-at",
         type=float,
         default=1.0,
@@ -418,28 +452,41 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.slug:
+        ingest_dir = _resolve_ingest_dir(args.slug)
+        input_path = args.input or (ingest_dir / "master_video.mp4")
+        output_path = args.output or (ingest_dir / "master_video_graded.mp4")
+        compare_out = None if args.no_compare else (args.compare_out or (ingest_dir / "before_after.jpg"))
+    else:
+        if args.input is None or args.output is None:
+            parser.error("Provide --slug <slug> or both --input and --output.")
+        input_path = args.input
+        output_path = args.output
+        compare_out = args.compare_out
+
     overrides = load_grade_overrides(args.grade_json) or {}
     if args.hflip:
         overrides["hflip"] = True
     spec = resolve_grade_spec(preset=args.preset, overrides=overrides or None)
-    apply_color_grade(args.input, args.output, spec, fps=args.fps)
+    apply_color_grade(input_path, output_path, spec, fps=args.fps)
 
     summary: dict[str, Any] = {
-        "input": str(args.input),
-        "output": str(args.output),
+        "input": str(input_path),
+        "output": str(output_path),
         "preset": args.preset,
         "filtergraph": build_grade_filtergraph(spec),
         "spec": spec,
     }
-    if args.compare_out is not None:
+    if compare_out is not None:
         render_before_after_comparison(
-            args.input,
-            args.compare_out,
+            input_path,
+            compare_out,
             spec,
             time_s=args.compare_at,
         )
-        summary["compareOut"] = str(args.compare_out)
+        summary["compareOut"] = str(compare_out)
 
     print(json.dumps(summary, indent=2))
     return 0

@@ -300,6 +300,7 @@ def compile_telemetry(
     fps: int,
     cut_config: dict[str, Any],
     max_caption_words: int = 4,
+    profile: str = "creator-cam",
 ) -> dict[str, Any]:
     """Verify A/V sync tolerances, build telemetry structures, and write cuts.json + studio_telemetry.json."""
     actual_cut_ms = probe_duration_ms(master_voice_wav)
@@ -358,6 +359,9 @@ def compile_telemetry(
     cuts_json_path.parent.mkdir(parents=True, exist_ok=True)
     cuts_json_path.write_text(json.dumps(cuts_payload, indent=2), encoding="utf-8")
 
+    if profile not in {"creator-cam", "narrative-vo"}:
+        raise ValueError(f"Unsupported pipeline profile '{profile}'. Expected 'creator-cam' or 'narrative-vo'.")
+
     telemetry: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "source": {
@@ -371,6 +375,7 @@ def compile_telemetry(
             "height": probe.height,
         },
         "processingMeta": {
+            "profile": profile,
             "denoiseEngine": master_stats.denoise_engine,
             "vadEngine": edl.vad_engine,
             "asrModel": edl.asr_model,
@@ -393,6 +398,7 @@ def compile_telemetry(
         "words": [
             {
                 "id": w.id,
+                "wordId": f"w_{w.id + 1:04d}",
                 "text": w.text,
                 "startMs": w.start_ms,
                 "endMs": w.end_ms,

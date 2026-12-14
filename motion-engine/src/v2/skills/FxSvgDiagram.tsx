@@ -73,9 +73,10 @@ export const FxSvgDiagram: React.FC<SkillRenderProps<FxSvgDiagramProps>> = ({
         })
       : null;
 
+  const enforceNoOrange = theme.enforceNoOrange !== false;
   const sanitizedCustom =
     props.kind === "custom-svg" && props.customSvg
-      ? sanitizeSvg(props.customSvg)
+      ? sanitizeSvg(props.customSvg, { enforceNoOrange })
       : null;
 
   return (
@@ -206,7 +207,7 @@ export const FxSvgDiagram: React.FC<SkillRenderProps<FxSvgDiagramProps>> = ({
               extrapolateRight: "clamp",
             });
             const accent =
-              node.accent && !isBannedOrangeColor(node.accent)
+              node.accent && (!enforceNoOrange || !isBannedOrangeColor(node.accent))
                 ? node.accent
                 : idx % 2 === 0
                   ? theme.primary
@@ -223,7 +224,7 @@ export const FxSvgDiagram: React.FC<SkillRenderProps<FxSvgDiagramProps>> = ({
                   height: node.height,
                   borderRadius: 14,
                   padding: "10px 12px",
-                  backgroundColor: theme.isLight ? theme.surface : "#0C121E",
+                  backgroundColor: theme.surface,
                   border: `1.5px solid ${accent}88`,
                   boxShadow: `0 12px 28px rgba(0, 0, 0, 0.5), 0 0 18px ${accent}22`,
                   display: "flex",
@@ -293,7 +294,7 @@ export const FxSvgDiagram: React.FC<SkillRenderProps<FxSvgDiagramProps>> = ({
               const curH = bar.height * barSpring;
               const curY = chart.plotArea.y + chart.plotArea.height - curH;
               const accent =
-                bar.accent && !isBannedOrangeColor(bar.accent)
+                bar.accent && (!enforceNoOrange || !isBannedOrangeColor(bar.accent))
                   ? bar.accent
                   : idx % 2 === 0
                     ? theme.primary

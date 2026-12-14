@@ -50,11 +50,15 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
   const activePalette = isContrast
     ? V2_THEME_PRESETS["slate-contrast"]
     : theme;
+  const isCobalt = activePalette.preset === "obsidian-cobalt";
+  const edgeRgb = isCobalt ? "14, 17, 23" : "7, 9, 14";
 
   const gridShiftX = (frame * 0.35) % 64;
   const gridShiftY = (frame * 0.55) % 64;
   const glowPulse = 0.16 + audioEnergy * 0.12 + Math.sin(frame * 0.05) * 0.04;
-  const effectiveBlurPx = Math.min(background.blurPx ?? 10, 10);
+  const isCutoutBlur =
+    background.mode === "blur-bokeh" && subjectMode === "cutout";
+  const effectiveBlurPx = isCutoutBlur ? 14 : Math.min(background.blurPx ?? 14, 24);
   const showCutoutRimGlow =
     subjectMode === "cutout" &&
     (background.mode === "cyber-grid" || background.mode === "studio-dark");
@@ -63,9 +67,14 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
     : height > width
       ? 50
       : 65;
-  const rimCenterY = faceBBox
-    ? (faceBBox.y + faceBBox.height * 0.55) * 100
-    : 44;
+  const torsoCenterY = faceBBox
+    ? Math.min(72, (faceBBox.y + faceBBox.height * 1.15) * 100)
+    : height > width
+      ? 54
+      : 50;
+  const vignetteStrength = isCobalt
+    ? Math.min(0.68, (background.vignette ?? 0.55) * 0.78)
+    : background.vignette ?? 0.65;
 
   return (
     <div
@@ -81,19 +90,32 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
       {/* Source video as BG plane aligned 1:1 with FG subject when original or blur-bokeh */}
       {videoOverlay &&
         (background.mode === "original" || background.mode === "blur-bokeh") && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              filter:
-                background.mode === "blur-bokeh"
-                  ? `blur(${effectiveBlurPx}px) brightness(0.42) saturate(0.72)`
-                  : undefined,
-              transform: background.mode === "blur-bokeh" ? "none" : undefined,
-            }}
-          >
-            {videoOverlay}
-          </div>
+          <>
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                filter:
+                  background.mode === "blur-bokeh"
+                    ? isCutoutBlur
+                      ? "blur(14px) brightness(0.38) saturate(0.35)"
+                      : `blur(${effectiveBlurPx}px) brightness(0.42) saturate(0.72)`
+                    : undefined,
+                transform: background.mode === "blur-bokeh" ? "none" : undefined,
+              }}
+            >
+              {videoOverlay}
+            </div>
+            {isCutoutBlur && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  backgroundColor: "rgba(14, 17, 23, 0.35)",
+                }}
+              />
+            )}
+          </>
         )}
 
       {/* Ambient radial blooms */}
@@ -107,8 +129,10 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
               width: Math.round(width * 0.85),
               height: Math.round(width * 0.85),
               borderRadius: "50%",
-              background: `radial-gradient(circle, ${activePalette.primary}44 0%, transparent 68%)`,
-              opacity: glowPulse,
+              background: isCobalt
+                ? `radial-gradient(circle, ${activePalette.primary}38 0%, transparent 68%)`
+                : `radial-gradient(circle, ${activePalette.primary}44 0%, transparent 68%)`,
+              opacity: isCobalt ? glowPulse * 0.58 : glowPulse,
             }}
           />
           <div
@@ -119,8 +143,10 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
               width: Math.round(width * 0.85),
               height: Math.round(width * 0.85),
               borderRadius: "50%",
-              background: `radial-gradient(circle, ${activePalette.violet}44 0%, transparent 68%)`,
-              opacity: glowPulse * 0.9,
+              background: isCobalt
+                ? "radial-gradient(circle, #1E293B99 0%, transparent 70%)"
+                : `radial-gradient(circle, ${activePalette.violet}44 0%, transparent 68%)`,
+              opacity: isCobalt ? glowPulse * 0.72 : glowPulse * 0.9,
             }}
           />
         </>
@@ -142,21 +168,25 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
         />
       )}
 
-      {/* Subtle Studio Rim Glow behind head/shoulders on dark cutout scenes */}
+      {/* Wide Studio Key Backdrop & Rim Separation behind upper torso & shoulders */}
       {showCutoutRimGlow && (
         <>
           <div
             style={{
               position: "absolute",
               inset: 0,
-              background: `radial-gradient(ellipse 46% 38% at ${rimCenterX.toFixed(1)}% ${rimCenterY.toFixed(1)}%, ${activePalette.primary}40 0%, ${activePalette.violet}22 44%, rgba(7, 9, 14, 0) 76%)`,
+              background: isCobalt
+                ? `radial-gradient(ellipse 96% 58% at ${rimCenterX.toFixed(1)}% ${torsoCenterY.toFixed(1)}%, #1E293B 0%, ${activePalette.studioMid ?? "#182030"} 42%, rgba(${edgeRgb}, 0) 82%)`
+                : `radial-gradient(ellipse 88% 54% at ${rimCenterX.toFixed(1)}% ${torsoCenterY.toFixed(1)}%, ${activePalette.primary}38 0%, ${activePalette.violet}20 44%, rgba(${edgeRgb}, 0) 78%)`,
             }}
           />
           <div
             style={{
               position: "absolute",
               inset: 0,
-              background: `radial-gradient(ellipse 56% 28% at ${rimCenterX.toFixed(1)}% ${Math.min(84, rimCenterY + 18).toFixed(1)}%, ${activePalette.violet}28 0%, rgba(7, 9, 14, 0) 72%)`,
+              background: isCobalt
+                ? `radial-gradient(ellipse 74% 42% at ${rimCenterX.toFixed(1)}% ${Math.max(24, torsoCenterY - 4).toFixed(1)}%, rgba(59, 130, 246, 0.20) 0%, rgba(56, 189, 248, 0.11) 42%, rgba(${edgeRgb}, 0) 76%)`
+                : `radial-gradient(ellipse 76% 36% at ${rimCenterX.toFixed(1)}% ${Math.min(82, torsoCenterY + 12).toFixed(1)}%, ${activePalette.violet}26 0%, rgba(${edgeRgb}, 0) 74%)`,
             }}
           />
         </>
@@ -170,6 +200,7 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
           const py = ((p.yNorm * height - frame * p.speedY) % height + height) % height;
           const op =
             p.opacity *
+            (isCobalt ? 0.6 : 1) *
             interpolate(Math.sin(frame * 0.05 + p.phase), [-1, 1], [0.45, 1.0]);
 
           return (
@@ -186,8 +217,8 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
                   p.id % 3 === 0
                     ? activePalette.primary
                     : p.id % 3 === 1
-                      ? activePalette.emerald
-                      : "#FFFFFF",
+                      ? activePalette.secondary ?? activePalette.emerald
+                      : activePalette.ice ?? "#FFFFFF",
                 opacity: op,
                 transform: `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0px)`,
               }}
@@ -221,12 +252,12 @@ export const BackgroundLayer: React.FC<BackgroundLayerProps> = ({
       )}
 
       {/* Edge Vignette */}
-      {!isContrast && (background.vignette ?? 0.65) > 0 && (
+      {!isContrast && vignetteStrength > 0 && (
         <div
           style={{
             position: "absolute",
             inset: 0,
-            background: `radial-gradient(circle at 50% 45%, transparent 40%, rgba(7, 9, 14, ${(background.vignette ?? 0.65).toFixed(2)}) 100%)`,
+            background: `radial-gradient(circle at 50% 45%, transparent ${isCobalt ? 46 : 40}%, rgba(${edgeRgb}, ${vignetteStrength.toFixed(2)}) 100%)`,
           }}
         />
       )}

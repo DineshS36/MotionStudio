@@ -120,6 +120,9 @@ export function generateContactSheet({
 export async function renderKeyframesContactSheet({
   compositionId = "MotionStudioV2-9x16",
   outputPng,
+  propsPath,
+  inputProps,
+  frames: requestedFrames,
   scale = 0.5,
   tileWidth = 640,
 } = {}) {
@@ -130,6 +133,15 @@ export async function renderKeyframesContactSheet({
     outputPng ?? path.join("out", `contact-sheet-${compositionId}.png`)
   );
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
+
+  let resolvedInputProps = inputProps;
+  if (!resolvedInputProps && propsPath) {
+    const absProps = path.resolve(ENGINE_ROOT, propsPath);
+    if (!fs.existsSync(absProps)) {
+      throw new Error(`Props manifest file not found: ${absProps}`);
+    }
+    resolvedInputProps = JSON.parse(fs.readFileSync(absProps, "utf8"));
+  }
 
   const serveUrl = await bundle({
     entryPoint,
@@ -142,17 +154,21 @@ export async function renderKeyframesContactSheet({
     const composition = await selectComposition({
       serveUrl,
       id: compositionId,
+      ...(resolvedInputProps ? { inputProps: resolvedInputProps } : {}),
       puppeteerInstance: browser,
     });
 
+    const maxFrame = Math.max(0, composition.durationInFrames - 1);
     const frames =
-      STRATEGIC_FRAMES[compositionId] ??
-      Array.from({ length: 9 }).map((_, i) =>
-        Math.min(
-          composition.durationInFrames - 1,
-          Math.round((i / 8) * Math.max(1, composition.durationInFrames - 1))
-        )
-      );
+      Array.isArray(requestedFrames) && requestedFrames.length > 0
+        ? requestedFrames.map((f) =>
+            Math.max(0, Math.min(maxFrame, Math.round(Number(f))))
+          )
+        : !resolvedInputProps && STRATEGIC_FRAMES[compositionId]
+          ? STRATEGIC_FRAMES[compositionId]
+          : Array.from({ length: 9 }).map((_, i) =>
+              Math.min(maxFrame, Math.round((i / 8) * Math.max(1, maxFrame)))
+            );
 
     // Use slimmer tile width for portrait 9:16 compositions so 3x3 PNG stays crisp & readable
     const effectiveTileWidth =
@@ -175,6 +191,7 @@ export async function renderKeyframesContactSheet({
         serveUrl,
         frame: frameNum,
         output: rawPng,
+        ...(resolvedInputProps ? { inputProps: resolvedInputProps } : {}),
         puppeteerInstance: browser,
         scale,
         overwrite: true,
@@ -244,7 +261,7 @@ if (
   const args = process.argv.slice(2);
   const getFlag = (name, def) => {
     const found = args.find((a) => a.startsWith(`--${name}=`));
-    return found ? found.split("=")[1] : def;
+    return found ? found.slice(name.length + 3) : def;
   };
 
   if (args.length > 0 && !args[0].startsWith("--") && args[0].endsWith(".mp4")) {
@@ -257,14 +274,29 @@ if (
   } else {
     const comp = getFlag("comp", getFlag("composition", "MotionStudioV2-9x16"));
     const out = getFlag("out", undefined);
+    const propsPath = getFlag("props", undefined);
+    const framesRaw = getFlag("frames", undefined);
+    const frames = framesRaw
+      ? framesRaw
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isFinite(n))
+      : undefined;
     const scale = Number(getFlag("scale", "0.5"));
+    const asJson = args.includes("--json");
     const res = await renderKeyframesContactSheet({
       compositionId: comp,
       outputPng: out,
+      propsPath,
+      frames,
       scale,
     });
-    console.log(
-      `Generated 3x3 contact sheet for ${res.compositionId} (frames: ${res.frames.join(",")}): ${res.outPath}`
-    );
+    if (asJson) {
+      console.log(JSON.stringify(res));
+    } else {
+      console.log(
+        `Generated 3x3 contact sheet for ${res.compositionId} (frames: ${res.frames.join(",")}): ${res.outPath}`
+      );
+    }
   }
 }

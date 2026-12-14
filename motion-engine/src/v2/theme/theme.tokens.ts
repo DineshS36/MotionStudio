@@ -1,16 +1,22 @@
 import { STUDIO_FONTS } from "../../studio/tokens";
 
-export type V2ThemePreset = "cyber-obsidian" | "slate-contrast";
+export type V2ThemePreset =
+  | "cyber-obsidian"
+  | "slate-contrast"
+  | "obsidian-cobalt";
 
 export interface V2ThemePalette {
   preset: V2ThemePreset;
   bg: string;
+  studioMid?: string;
   surface: string;
   surfaceGlass: string;
   surfaceElevated: string;
   border: string;
   borderSubtle: string;
   primary: string;
+  secondary?: string;
+  ice?: string;
   emerald: string;
   violet: string;
   text: string;
@@ -18,6 +24,11 @@ export interface V2ThemePalette {
   danger: string;
   gridLine: string;
   isLight: boolean;
+  enforceNoOrange?: boolean;
+}
+
+export interface ResolveThemeOptions {
+  enforceNoOrange?: boolean;
 }
 
 export const V2_FONTS = STUDIO_FONTS;
@@ -56,6 +67,26 @@ export const V2_THEME_PRESETS: Record<V2ThemePreset, V2ThemePalette> = {
     danger: "#E11D48",
     gridLine: "rgba(9, 13, 22, 0.06)",
     isLight: true,
+  },
+  "obsidian-cobalt": {
+    preset: "obsidian-cobalt",
+    bg: "#0E1117",
+    studioMid: "#182030",
+    surface: "#131A26",
+    surfaceGlass: "rgba(19, 26, 38, 0.92)",
+    surfaceElevated: "rgba(24, 32, 48, 0.96)",
+    border: "rgba(59, 130, 246, 0.45)",
+    borderSubtle: "rgba(148, 163, 184, 0.18)",
+    primary: "#3B82F6",
+    secondary: "#38BDF8",
+    ice: "#E0F2FE",
+    emerald: "#38BDF8",
+    violet: "#E0F2FE",
+    text: "#F1F5F9",
+    textMuted: "#94A3B8",
+    danger: "#FB7185",
+    gridLine: "rgba(148, 163, 184, 0.055)",
+    isLight: false,
   },
 };
 
@@ -149,14 +180,20 @@ export function isBannedOrangeColor(color?: string | null): boolean {
 
 export function resolveV2Theme(
   preset: V2ThemePreset = "cyber-obsidian",
-  accentOverride?: string
+  accentOverride?: string,
+  options: ResolveThemeOptions = {}
 ): V2ThemePalette {
   const base = V2_THEME_PRESETS[preset];
-  if (!accentOverride || isBannedOrangeColor(accentOverride)) {
-    return base;
+  const enforceNoOrange = options.enforceNoOrange ?? true;
+  if (!accentOverride || (enforceNoOrange && isBannedOrangeColor(accentOverride))) {
+    return {
+      ...base,
+      enforceNoOrange,
+    };
   }
   return {
     ...base,
     primary: accentOverride,
+    enforceNoOrange,
   };
 }

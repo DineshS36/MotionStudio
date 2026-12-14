@@ -127,7 +127,7 @@ export const FxCodeFocus: React.FC<SkillRenderProps<FxCodeFocusProps>> = ({
         width: rect.width,
         height: rect.height,
         borderRadius: 20,
-        backgroundColor: theme.isLight ? theme.surface : "rgba(10, 14, 23, 0.94)",
+        backgroundColor: theme.isLight ? theme.surface : theme.surfaceGlass,
         border: `1.5px solid ${theme.border}`,
         boxShadow: `0 24px 60px rgba(0, 0, 0, 0.65), 0 0 28px ${theme.primary}22`,
         overflow: "hidden",
@@ -148,7 +148,7 @@ export const FxCodeFocus: React.FC<SkillRenderProps<FxCodeFocusProps>> = ({
           borderBottom: `1px solid ${theme.borderSubtle}`,
           backgroundColor: theme.isLight
             ? "rgba(9, 13, 22, 0.04)"
-            : "rgba(15, 20, 31, 0.96)",
+            : theme.surfaceElevated,
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

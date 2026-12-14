@@ -1,5 +1,9 @@
 import { isBannedOrangeColor } from "../theme/theme.tokens";
 
+export interface SvgSanitizeOptions {
+  enforceNoOrange?: boolean;
+}
+
 export interface SvgSanitizationResult {
   valid: boolean;
   errors: string[];
@@ -37,7 +41,11 @@ const MAX_SVG_PRIMITIVES = 24;
  * Tier 3 Strict Inline SVG Validator & Sanitizer.
  * Ensures explicit viewBox, zero active script/style hazards, <= 24 primitives, and brand color compliance.
  */
-export function sanitizeSvg(rawSvg: string): SvgSanitizationResult {
+export function sanitizeSvg(
+  rawSvg: string,
+  options: SvgSanitizeOptions = {}
+): SvgSanitizationResult {
+  const enforceNoOrange = options.enforceNoOrange ?? true;
   const errors: string[] = [];
   const warnings: string[] = [];
   const trimmed = rawSvg.trim();
@@ -117,11 +125,13 @@ export function sanitizeSvg(rawSvg: string): SvgSanitizationResult {
     );
   }
 
-  // Check hex & rgb colors against banned orange brand tokens
-  const colorMatches = trimmed.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g) ?? [];
-  for (const col of colorMatches) {
-    if (isBannedOrangeColor(col)) {
-      errors.push(`Banned orange/terracotta color '${col}' detected in custom SVG.`);
+  // Check hex & rgb colors against banned orange brand tokens when enforced
+  if (enforceNoOrange) {
+    const colorMatches = trimmed.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g) ?? [];
+    for (const col of colorMatches) {
+      if (isBannedOrangeColor(col)) {
+        errors.push(`Banned orange/terracotta color '${col}' detected in custom SVG.`);
+      }
     }
   }
 

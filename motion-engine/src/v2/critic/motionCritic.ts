@@ -13,7 +13,7 @@ import {
   resolveLayout,
 } from "../spatial/layoutSolver";
 import { PixelRect, normalizedToPixelRect } from "../spatial/safeZones";
-import { isBannedOrangeColor } from "../theme/theme.tokens";
+import { V2_THEME_PRESETS, isBannedOrangeColor } from "../theme/theme.tokens";
 
 export type CriticSeverity = "ERROR" | "WARN";
 
@@ -26,7 +26,9 @@ export interface CriticFixItem {
     | "SPATIAL_COLLISION"
     | "CAPTION_DENSITY"
     | "SFX_PACING_LOCK"
-    | "BRAND_AND_SVG_GUARD";
+    | "BRAND_AND_SVG_GUARD"
+    | "CUTOUT_LIGHT_BG_MISMATCH"
+    | "SCENE_TIMELINE_COVERAGE";
   startSec: number;
   endSec: number;
   message: string;
@@ -48,10 +50,20 @@ export interface CriticReport {
   fixList: CriticFixItem[];
 }
 
+export type CriticProfile = "creator" | "story";
+
 export interface CriticOptions {
   telemetry?: StudioTelemetry | null;
   visionTelemetry?: VisionTelemetry | null;
   knownSfxAssets?: readonly string[];
+  /** Engine profile: "creator" (default strict Engine 1 rules) or "story" (relaxed color/pacing for Engine 2). */
+  profile?: CriticProfile;
+  /** Override SaaS orange color ban (defaults to true for creator profile, false for story profile). */
+  enforceNoOrange?: boolean;
+  /** Override maximum allowed first-beat delay in seconds (defaults to 1.2s in creator profile, Infinity in story profile). */
+  hookMaxSec?: number;
+  /** Override maximum allowed flat stretch in seconds (defaults to 2.2s in creator profile, Infinity in story profile). */
+  maxFlatStretchSec?: number;
 }
 
 export const BUILTIN_SFX_ASSET_IDS: readonly string[] = [
@@ -136,13 +148,22 @@ export function evaluateMotionCritic(
   }
 
   const manifest: SceneManifest = parsed.data;
+  const profile: CriticProfile = options.profile ?? "creator";
+  const enforceNoOrange =
+    options.enforceNoOrange ??
+    manifest.theme.enforceNoOrange ??
+    profile === "creator";
+  const hookLimitSec =
+    options.hookMaxSec ?? (profile === "creator" ? 1.2 : Infinity);
+  const flatLimitSec =
+    options.maxFlatStretchSec ?? (profile === "creator" ? 2.2 : Infinity);
   const fps = manifest.meta.fps;
   const totalFrames = manifest.meta.durationFrames;
   const totalSec = totalFrames / fps;
   const { width, height } = getManifestDimensions(manifest.meta.aspectRatio);
   const fixList: CriticFixItem[] = [];
 
-  // 1. HOOK_VELOCITY: First visual FX beat must occur <= 1.2s
+  // 1. HOOK_VELOCITY: First visual FX beat must occur <= hookLimitSec (default 1.2s for creator)
   const sortedScenes = [...manifest.scenes].sort(
     (a, b) => a.startFrame - b.startFrame
   );
@@ -161,14 +182,14 @@ export function evaluateMotionCritic(
   }
 
   const hookFirstBeatSec = roundSec(firstVisualFrame, fps);
-  if (hookFirstBeatSec > 1.2) {
+  if (Number.isFinite(hookLimitSec) && hookFirstBeatSec > hookLimitSec) {
     fixList.push({
       severity: "ERROR",
       ruleId: "HOOK_VELOCITY",
       startSec: 0,
       endSec: hookFirstBeatSec,
-      message: `First visual FX entrance occurs at ${hookFirstBeatSec}s (> 1.20s hook velocity limit).`,
-      suggestedAction: `Move first scene layer enterFrameOffset to <= ${Math.floor(1.2 * fps)} frames.`,
+      message: `First visual FX entrance occurs at ${hookFirstBeatSec}s (> ${hookLimitSec.toFixed(2)}s hook velocity limit).`,
+      suggestedAction: `Move first scene layer enterFrameOffset to <= ${Math.floor(hookLimitSec * fps)} frames.`,
     });
   }
 
@@ -222,7 +243,7 @@ export function evaluateMotionCritic(
     if (gapSec > maxFlatStretchSec) {
       maxFlatStretchSec = gapSec;
     }
-    if (gapSec > 2.2) {
+    if (Number.isFinite(flatLimitSec) && gapSec > flatLimitSec) {
       const startSec = roundSec(startF, fps);
       const endSec = roundSec(endF, fps);
       fixList.push({
@@ -230,7 +251,7 @@ export function evaluateMotionCritic(
         ruleId: "FLAT_STRETCH",
         startSec,
         endSec,
-        message: `Flat stretch of ${gapSec.toFixed(2)}s detected between ${startSec}s and ${endSec}s (> 2.20s max).`,
+        message: `Flat stretch of ${gapSec.toFixed(2)}s detected between ${startSec}s and ${endSec}s (> ${flatLimitSec.toFixed(2)}s max).`,
         suggestedAction: `Insert an FX widget entrance, scene cut, or camera beat near ${((startSec + endSec) / 2).toFixed(2)}s.`,
       });
     }
@@ -440,7 +461,7 @@ export function evaluateMotionCritic(
   );
 
   // 6. BRAND_AND_SVG_GUARD
-  if (isBannedOrangeColor(manifest.theme.accentOverride)) {
+  if (enforceNoOrange && isBannedOrangeColor(manifest.theme.accentOverride)) {
     fixList.push({
       severity: "ERROR",
       ruleId: "BRAND_AND_SVG_GUARD",
@@ -456,7 +477,7 @@ export function evaluateMotionCritic(
     const sEnd = roundSec(sc.endFrame, fps);
     for (const layer of sc.layers) {
       const checkColor = (col: string | undefined, label: string) => {
-        if (isBannedOrangeColor(col)) {
+        if (enforceNoOrange && isBannedOrangeColor(col)) {
           fixList.push({
             severity: "ERROR",
             ruleId: "BRAND_AND_SVG_GUARD",
@@ -476,7 +497,9 @@ export function evaluateMotionCritic(
         layer.props.nodes.forEach((n, idx) => checkColor(n.accent, `nodes[${idx}].accent`));
         layer.props.chartData.forEach((d, idx) => checkColor(d.accent, `chartData[${idx}].accent`));
         if (layer.props.kind === "custom-svg") {
-          const svgRes = sanitizeSvg(layer.props.customSvg ?? "");
+          const svgRes = sanitizeSvg(layer.props.customSvg ?? "", {
+            enforceNoOrange,
+          });
           if (!svgRes.valid) {
             fixList.push({
               severity: "ERROR",
@@ -488,6 +511,87 @@ export function evaluateMotionCritic(
             });
           }
         }
+      }
+    }
+  }
+
+  // 7. SCENE_TIMELINE_COVERAGE: Continuous [0, totalFrames) coverage + no empty hidden-subject scenes
+  let coveredEnd = 0;
+  if (sortedScenes[0].startFrame > 0) {
+    fixList.push({
+      severity: "ERROR",
+      ruleId: "SCENE_TIMELINE_COVERAGE",
+      startSec: 0,
+      endSec: roundSec(sortedScenes[0].startFrame, fps),
+      message: `Uncovered gap at timeline start: frames [0, ${sortedScenes[0].startFrame}).`,
+      suggestedAction: "Set the first scene startFrame to 0 so frame 0 renders active studio content.",
+    });
+  }
+  for (let i = 0; i < sortedScenes.length; i++) {
+    const sc = sortedScenes[i];
+    if (i > 0 && sc.startFrame > coveredEnd) {
+      fixList.push({
+        severity: "ERROR",
+        ruleId: "SCENE_TIMELINE_COVERAGE",
+        startSec: roundSec(coveredEnd, fps),
+        endSec: roundSec(sc.startFrame, fps),
+        message: `Uncovered frame gap [${coveredEnd}, ${sc.startFrame}) between '${sortedScenes[i - 1].id}' and '${sc.id}'.`,
+        suggestedAction: `Align '${sc.id}'.startFrame to ${coveredEnd} or extend '${sortedScenes[i - 1].id}'.endFrame to ${sc.startFrame}.`,
+      });
+    }
+    if (sc.endFrame > coveredEnd) {
+      coveredEnd = sc.endFrame;
+    }
+
+    if (sc.subjectMode === "hidden") {
+      const hasImmediateVisualLayer = sc.layers.some(
+        (layer) =>
+          layer.zPlane !== "BG_PLANE" &&
+          layer.enterFrameOffset === 0 &&
+          (layer.exitFrameOffset === undefined || layer.exitFrameOffset > 0)
+      );
+      if (!hasImmediateVisualLayer) {
+        fixList.push({
+          severity: "ERROR",
+          ruleId: "SCENE_TIMELINE_COVERAGE",
+          startSec: roundSec(sc.startFrame, fps),
+          endSec: roundSec(sc.endFrame, fps),
+          message: `Scene '${sc.id}' uses subjectMode 'hidden' with no non-caption visual layer active at frame offset 0 (dead black frame risk).`,
+          suggestedAction: `Set enterFrameOffset: 0 on the primary visual layer in '${sc.id}'.`,
+        });
+      }
+    }
+  }
+  if (coveredEnd < totalFrames) {
+    fixList.push({
+      severity: "ERROR",
+      ruleId: "SCENE_TIMELINE_COVERAGE",
+      startSec: roundSec(coveredEnd, fps),
+      endSec: roundSec(totalFrames, fps),
+      message: `Uncovered gap at timeline end: frames [${coveredEnd}, ${totalFrames}).`,
+      suggestedAction: `Extend the final scene endFrame to ${totalFrames}.`,
+    });
+  }
+
+  // 8. CUTOUT_LIGHT_BG_MISMATCH (creator profile): Ban light themes / contrast-cut behind cutout subjects
+  if (profile === "creator") {
+    const manifestThemeIsLight = V2_THEME_PRESETS[manifest.theme.preset].isLight;
+    for (const sc of sortedScenes) {
+      if (sc.subjectMode !== "cutout") continue;
+      if (manifestThemeIsLight || sc.background.mode === "contrast-cut") {
+        const bgLabel =
+          sc.background.mode === "contrast-cut"
+            ? "contrast-cut"
+            : manifest.theme.preset;
+        fixList.push({
+          severity: "ERROR",
+          ruleId: "CUTOUT_LIGHT_BG_MISMATCH",
+          startSec: roundSec(sc.startFrame, fps),
+          endSec: roundSec(sc.endFrame, fps),
+          message: `Scene '${sc.id}' combines light background '${bgLabel}' with subjectMode 'cutout' (paste-on artifact).`,
+          suggestedAction:
+            "Use subjectMode 'hidden' for light contrast cuts, or switch cutout scenes to 'obsidian-cobalt' with 'studio-dark', 'cyber-grid', or 'blur-bokeh'.",
+        });
       }
     }
   }

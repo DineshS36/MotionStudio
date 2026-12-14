@@ -34,6 +34,7 @@ from color_grade import (  # noqa: E402
     _escape_ffmpeg_path,
     apply_color_grade,
     build_grade_filtergraph,
+    build_parser as build_color_grade_parser,
     render_before_after_comparison,
     resolve_grade_spec,
 )
@@ -42,6 +43,7 @@ from smart_cut import RawWord, build_edit_decision_list, parse_exclude_ranges  #
 from telemetry import build_caption_chunks, remap_words_post_cut  # noqa: E402
 from tts_adapter import WindowsSAPITTSAdapter  # noqa: E402
 from vision import (  # noqa: E402
+    build_parser as build_vision_parser,
     build_vision_telemetry_payload,
     compute_working_dimensions,
     encode_rgba_frames_to_vp9_alpha,
@@ -750,6 +752,62 @@ def test_color_grade_and_scopes(tmp_path: Path) -> None:
         assert data[:3] == b"\xff\xd8\xff"
 
 
+def test_obsidian_studio_preset(tmp_path: Path) -> None:
+    """Verify obsidian-studio mint-wall compensation preset compiles valid FFmpeg filters and runs cleanly."""
+    spec = resolve_grade_spec(preset="obsidian-studio")
+    fg = build_grade_filtergraph(spec)
+    assert "hqdn3d=" in fg
+    assert "colorbalance=" in fg and "gm=-0.0350" in fg and ":pl=1" in fg
+    assert "unsharp=5:5:0.420:5:5:0.0" in fg
+    assert "curves=master=" in fg
+    assert spec["hflip"] is False
+
+    # Verify CLI parsers accept obsidian-studio
+    cg_args = build_color_grade_parser().parse_args(
+        ["--slug", "demo-slug", "--preset", "obsidian-studio"]
+    )
+    assert cg_args.preset == "obsidian-studio"
+    ing_args = build_parser().parse_args(
+        ["--input", "mock.mp4", "--out-dir", str(tmp_path), "--grade-preset", "obsidian-studio"]
+    )
+    assert ing_args.grade_preset == "obsidian-studio"
+
+    # Synthetic indoor mint-tinted wall clip
+    mint_mp4 = tmp_path / "mint_wall.mp4"
+    run_ffmpeg(
+        [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x80B09A:size=480x360:rate=30:duration=1.5",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(mint_mp4),
+        ]
+    )
+    before = inspect_scopes(mint_mp4, num_samples=3)
+    before_green_excess = before["rgb_mean"]["g"] - 0.5 * (
+        before["rgb_mean"]["r"] + before["rgb_mean"]["b"]
+    )
+
+    graded_mp4 = tmp_path / "graded_obsidian.mp4"
+    apply_color_grade(mint_mp4, graded_mp4, spec, fps=30)
+    assert graded_mp4.is_file() and graded_mp4.stat().st_size > 1000
+
+    after = inspect_scopes(graded_mp4, num_samples=3)
+    after_green_excess = after["rgb_mean"]["g"] - 0.5 * (
+        after["rgb_mean"]["r"] + after["rgb_mean"]["b"]
+    )
+    assert after_green_excess < before_green_excess, (
+        f"Expected reduced mint green excess: before={before_green_excess:.4f}, after={after_green_excess:.4f}"
+    )
+    assert after["shadow_clip_pct"] <= 5.0
+    assert after["highlight_clip_pct"] <= 2.0
+
+
 def test_exclude_ranges_take_trimming(tmp_path: Path) -> None:
     """Verify --exclude-ranges removes specified span even with cut-silence/cut-fillers false and keeps A/V locked."""
     assert parse_exclude_ranges("1200-2400, 2200-2600") == [(1200, 2600)]
@@ -981,3 +1039,179 @@ def test_vision_face_smoothing_and_alpha_vp9_pipeline(tmp_path: Path) -> None:
     assert zod_vision["schemaVersion"] == "1.0.0"
     assert zod_vision["foregroundAlphaVideoPath"] == "ingest/synth-test/fg_alpha.webm"
     assert zod_vision["frameCount"] == n_frames
+
+
+def test_narrative_vo_profile_preserves_pauses_skips_vision_and_emits_word_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify --profile narrative-vo keeps 900ms pauses, skips vision/grading, supports --scratch-tts, and passes Zod."""
+    sr = 48000
+    # 1. Synthetic MP4 with a 650ms internal silence gap:
+    #    - creator-cam (350ms) would cut it; narrative-vo (900ms default) preserves it intact.
+    #    - narrative-vo also skips video render, color grade, and vision.py even if requested.
+    burst_1 = _synthesize_speech_like_burst(0.9, sample_rate=sr, amplitude=0.25)
+    pause_650ms = np.zeros(int(0.65 * sr), dtype=np.float32)
+    burst_2 = _synthesize_speech_like_burst(0.9, sample_rate=sr, amplitude=0.30)
+    vo_audio = np.concatenate([burst_1, pause_650ms, burst_2])
+    vo_wav = _write_pcm16_wav(tmp_path / "narrative_src.wav", vo_audio, sample_rate=sr)
+    vo_mp4 = tmp_path / "narrative_with_video.mp4"
+    run_ffmpeg(
+        [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size=320x240:rate=30:duration={vo_audio.size / float(sr):.3f}",
+            "-i",
+            str(vo_wav),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            "30",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(vo_mp4),
+        ]
+    )
+
+    out_vo = tmp_path / "out_narrative_vo"
+    args_vo = build_parser().parse_args(
+        [
+            "--input",
+            str(vo_mp4),
+            "--out-dir",
+            str(out_vo),
+            "--profile",
+            "narrative-vo",
+            "--denoise",
+            "off",
+            "--grade-preset",
+            "cyber-studio",
+            "--extract-vision",
+            "true",
+            "--whisper-model",
+            "tiny.en",
+        ]
+    )
+    tel_vo = run_ingest(args_vo)
+    assert tel_vo["processingMeta"]["profile"] == "narrative-vo"
+    assert tel_vo["processingMeta"]["cutConfig"]["maxPauseMs"] == 900
+    assert tel_vo["assets"]["masterVideoPath"] is None
+    assert not (out_vo / "master_video.mp4").exists()
+    assert not (out_vo / "fg_alpha.webm").exists()
+    assert not (out_vo / "vision_telemetry.json").exists()
+    # 650ms internal pause was preserved (cut duration stays within ~250ms of original)
+    assert tel_vo["source"]["cutDurationMs"] >= tel_vo["source"]["originalDurationMs"] - 350
+
+    zod_vo = _validate_telemetry_with_ts_zod(out_vo / "studio_telemetry.json", tmp_path)
+    assert zod_vo["ok"] is True
+
+    # 2. Offline --scratch-tts + --no-auto-cut + deterministic wordId ("w_0001") + resolveWordTriggerFrame
+    tts = WindowsSAPITTSAdapter()
+    if tts.is_available():
+        part_a = tmp_path / "tts_a.wav"
+        part_b = tmp_path / "tts_b.wav"
+        tts.synthesize("First chapter builds clarity.", part_a)
+        tts.synthesize("Second chapter builds motion.", part_b)
+
+        def _load_f32(p: Path) -> np.ndarray:
+            with wave.open(str(p), "rb") as wf:
+                raw = wf.readframes(wf.getnframes())
+            return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+        spoken = np.concatenate(
+            [
+                _load_f32(part_a),
+                np.zeros(int(0.8 * sr), dtype=np.float32),
+                _load_f32(part_b),
+            ]
+        )
+        scratch_wav = _write_pcm16_wav(tmp_path / "scratch_spoken.wav", spoken, sample_rate=sr)
+
+        class _OfflineScratchTTS:
+            name = "offline-stub-tts"
+
+            def synthesize(self, text: str, out_wav: Path, *, voice=None) -> None:
+                import shutil
+
+                out_wav.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(scratch_wav, out_wav)
+
+        import ingest as ingest_mod
+
+        with monkeypatch.context() as mp:
+            mp.setattr(ingest_mod, "get_tts_backend", lambda _name="auto": _OfflineScratchTTS())
+            out_tts = tmp_path / "out_scratch_tts"
+            args_tts = build_parser().parse_args(
+                [
+                    "--out-dir",
+                    str(out_tts),
+                    "--profile",
+                    "narrative-vo",
+                    "--scratch-tts",
+                    "First chapter builds clarity. Second chapter builds motion.",
+                    "--no-auto-cut",
+                    "--denoise",
+                    "off",
+                    "--whisper-model",
+                    "tiny.en",
+                ]
+            )
+            tel_tts = run_ingest(args_tts)
+
+        assert tel_tts["processingMeta"]["profile"] == "narrative-vo"
+        assert tel_tts["processingMeta"]["cutConfig"]["cutSilence"] is False
+        assert tel_tts["processingMeta"]["cutConfig"]["cutFillers"] is False
+        assert abs(tel_tts["source"]["cutDurationMs"] - tel_tts["source"]["originalDurationMs"]) <= 33
+        assert len(tel_tts["words"]) >= 4
+        for idx, word in enumerate(tel_tts["words"]):
+            assert word["id"] == idx
+            assert word["wordId"] == f"w_{idx + 1:04d}"
+
+        # Validate resolveWordTriggerFrame via live transpiled TypeScript loader
+        trigger_tail = r"""
+const loader = require(path.join(outDir, "src/pipeline/index.js"));
+const raw = JSON.parse(fs.readFileSync(inputFile, "utf8"));
+const parsed = loader.validateTelemetry(raw);
+const byWordId = loader.resolveWordTriggerFrame(parsed, { wordId: "w_0002", offsetMs: 100 });
+const byToken = loader.resolveWordTriggerFrame(parsed, {
+  token: parsed.words[1].text,
+  occurrence: 1,
+  windowStartFrame: 0,
+  windowEndFrame: parsed.audioEnvelope.frameCount,
+  offsetMs: 0,
+});
+console.log(JSON.stringify({
+  ok: true,
+  profile: parsed.processingMeta.profile,
+  firstWordId: parsed.words[0].wordId,
+  byWordId,
+  byToken,
+  expectedSecondStart: parsed.words[1].startFrame,
+}));
+"""
+        res = _run_node_ts_zod_script(
+            [
+                "src/studio/tokens.ts",
+                "src/pipeline/telemetry.schema.ts",
+                "src/pipeline/telemetry.loader.ts",
+                "src/pipeline/index.ts",
+            ],
+            trigger_tail,
+            out_tts / "studio_telemetry.json",
+            tmp_path / "_ts_compiled_trigger",
+        )
+        assert res["ok"] is True
+        assert res["profile"] == "narrative-vo"
+        assert res["firstWordId"] == "w_0001"
+        assert res["byToken"] == res["expectedSecondStart"]
+        assert res["byWordId"] == res["expectedSecondStart"] + 3
+
+    # 3. Verify standalone --slug CLI parsers exist on color_grade.py and vision.py
+    cg_args = build_color_grade_parser().parse_args(["--slug", "demo-slug", "--preset", "clean-neutral"])
+    assert cg_args.slug == "demo-slug"
+    vis_args = build_vision_parser().parse_args(["--slug", "demo-slug"])
+    assert vis_args.slug == "demo-slug"

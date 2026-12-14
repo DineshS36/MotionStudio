@@ -29,6 +29,7 @@ export const FxGlassWidgets: React.FC<SkillRenderProps<FxGlassWidgetsProps>> = (
   const { fps } = useVideoConfig();
   const isColumn = props.layout === "column" || rect.height > rect.width * 0.9;
   const kpiFontSize = aspectRatio === "9:16" ? 44 : 48;
+  const isCobalt = theme.preset === "obsidian-cobalt";
 
   return (
     <div
@@ -38,7 +39,7 @@ export const FxGlassWidgets: React.FC<SkillRenderProps<FxGlassWidgetsProps>> = (
         display: "flex",
         flexDirection: isColumn ? "column" : "row",
         alignItems: isColumn ? "stretch" : "flex-start",
-        justifyContent: "space-between",
+        justifyContent: isColumn ? "center" : "space-between",
         gap: 14,
       }}
     >
@@ -62,12 +63,13 @@ export const FxGlassWidgets: React.FC<SkillRenderProps<FxGlassWidgetsProps>> = (
           maximumFractionDigits: widget.decimals,
         });
 
+        const enforceNoOrange = theme.enforceNoOrange !== false;
         const accent =
-          widget.accent && !isBannedOrangeColor(widget.accent)
+          widget.accent && (!enforceNoOrange || !isBannedOrangeColor(widget.accent))
             ? widget.accent
             : idx % 2 === 0
               ? theme.primary
-              : theme.emerald;
+              : theme.secondary ?? theme.emerald;
 
         const translateY = interpolate(enter, [0, 1], [18, 0]);
         const opacity = interpolate(enter, [0, 0.35, 1], [0, 1, 1], {
@@ -79,20 +81,27 @@ export const FxGlassWidgets: React.FC<SkillRenderProps<FxGlassWidgetsProps>> = (
           <div
             key={`${widget.label}-${idx}`}
             style={{
-              flex: 1,
-              minHeight: isColumn ? 120 : 156,
-              maxHeight: isColumn ? undefined : 210,
+              flex: isColumn ? "0 0 auto" : 1,
+              minHeight: isColumn ? 116 : 132,
+              maxHeight: 210,
+              boxSizing: "border-box",
               padding: aspectRatio === "9:16" ? "18px 20px" : "20px 24px",
               borderRadius: 18,
               background: theme.isLight
                 ? "linear-gradient(160deg, rgba(255,255,255,0.96), rgba(241,245,249,0.9))"
-                : "linear-gradient(160deg, rgba(15,20,31,0.92), rgba(7,9,14,0.88))",
-              border: `1.5px solid ${accent}44`,
-              boxShadow: `0 18px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)`,
+                : isCobalt
+                  ? theme.surfaceGlass
+                  : "linear-gradient(160deg, rgba(15,20,31,0.92), rgba(7,9,14,0.88))",
+              border: isCobalt
+                ? `1px solid ${theme.border}`
+                : `1.5px solid ${accent}44`,
+              boxShadow: isCobalt
+                ? `0 16px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 ${theme.ice ?? "#E0F2FE"}14`
+                : `0 18px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)`,
               display: "flex",
               flexDirection: "column",
-              justifyContent: "space-between",
-              gap: 10,
+              justifyContent: "center",
+              gap: widget.delta ? 10 : 8,
               opacity,
               transform: `translate3d(0px, ${translateY.toFixed(2)}px, 0px)`,
             }}
