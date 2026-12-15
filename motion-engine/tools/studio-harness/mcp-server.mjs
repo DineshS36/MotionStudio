@@ -193,7 +193,7 @@ const TOOLS = [
   {
     name: "ms_validate",
     description:
-      "Stage 4 pre-render QA gate: run audit.mjs, Zod schema validation, and MotionCritic (engine='creator' or 'story').",
+      "Stage 4 pre-render QA gate: run audit.mjs, Zod schema validation, and MotionCritic (engine='creator') or StoryValidator (engine='story' for ShotSheet v2.0.0).",
     inputSchema: {
       type: "object",
       properties: {
@@ -212,7 +212,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        composition_id: { type: "string", description: "Defaults to MotionStudioV2-9x16 or MotionStudioV2-16x9 based on manifest." },
+        composition_id: { type: "string", description: "Defaults to MotionStory-9x16/16x9 for ShotSheets or MotionStudioV2-9x16/16x9 for SceneManifests." },
         manifest_path: { type: "string" },
         frames: { type: "array", items: { type: "number" } },
         contact_sheet: { type: "boolean" },

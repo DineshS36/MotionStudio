@@ -14,6 +14,8 @@ const ENGINE_ROOT = path.resolve(__dirname, "..", "..");
 const STRATEGIC_FRAMES = {
   "MotionStudioV2-9x16": [15, 45, 90, 125, 165, 200, 235, 260, 285],
   "MotionStudioV2-16x9": [15, 45, 90, 125, 165, 200, 235, 260, 285],
+  "MotionStory-9x16": [20, 75, 120, 165, 215, 265, 315, 365, 420],
+  "MotionStory-16x9": [20, 75, 120, 165, 215, 265, 315, 365, 420],
 };
 
 function findWinGetFfmpeg() {

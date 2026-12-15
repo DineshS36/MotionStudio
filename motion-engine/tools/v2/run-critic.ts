@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { safeValidateTelemetry } from "../../src/pipeline";
+import { validateShotSheet } from "../../src/story/validator/storyValidator";
 import { DEMO_MANIFEST_16X9 } from "../../src/v2/examples/demoManifest.16x9";
 import { DEMO_MANIFEST_9X16 } from "../../src/v2/examples/demoManifest.9x16";
 import {
@@ -9,7 +10,6 @@ import {
 } from "../../src/v2/schema/sceneManifest.schema";
 import {
   CriticProfile,
-  CriticReport,
   evaluateMotionCritic,
 } from "../../src/v2/critic/motionCritic";
 
@@ -39,7 +39,27 @@ function getArgValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-function printHumanReport(label: string, report: CriticReport): void {
+interface PrintableReport {
+  verdict: "PASS" | "FAIL";
+  score: number;
+  metrics: {
+    hookFirstBeatSec: number;
+    maxFlatStretchSec: number;
+    bigMomentsPerSec: number;
+    collisionCount: number;
+    sfxCoveragePct: number;
+  };
+  fixList: Array<{
+    severity: string;
+    ruleId: string;
+    startSec: number;
+    endSec: number;
+    message: string;
+    suggestedAction: string;
+  }>;
+}
+
+function printHumanReport(label: string, report: PrintableReport): void {
   console.log(`\n=== MotionCritic: ${label} ===`);
   console.log(
     `Verdict: ${report.verdict} | Score: ${report.score}/100 | Hook: ${report.metrics.hookFirstBeatSec}s | MaxFlat: ${report.metrics.maxFlatStretchSec}s | Beats/s: ${report.metrics.bigMomentsPerSec} | Collisions: ${report.metrics.collisionCount} | SFX: ${report.metrics.sfxCoveragePct}%`
@@ -53,6 +73,14 @@ function printHumanReport(label: string, report: CriticReport): void {
       `  [${item.severity}] ${item.ruleId} (${item.startSec}s - ${item.endSec}s): ${item.message}\n    -> Fix: ${item.suggestedAction}`
     );
   }
+}
+
+function isShotSheetObject(manifest: unknown): boolean {
+  return Boolean(
+    manifest &&
+      typeof manifest === "object" &&
+      Array.isArray((manifest as { beats?: unknown }).beats)
+  );
 }
 
 function main(): void {
@@ -125,16 +153,40 @@ function main(): void {
         { name: "demoManifest.16x9", manifest: DEMO_MANIFEST_16X9 },
       ];
 
-  const results = targets.map((t) => ({
-    target: t.name,
-    report: evaluateMotionCritic(t.manifest, {
-      telemetry,
-      visionTelemetry,
-      knownSfxAssets: knownSfx,
-      profile,
-      enforceNoOrange: allowOrange ? false : undefined,
-    }),
-  }));
+  const results = targets.map((t) => {
+    if (profile === "story" && isShotSheetObject(t.manifest)) {
+      const sReport = validateShotSheet(t.manifest, {
+        telemetry,
+        knownSfxAssets: knownSfx,
+      });
+      return {
+        target: t.name,
+        report: {
+          verdict: sReport.verdict,
+          score: sReport.score,
+          metrics: {
+            hookFirstBeatSec: 0,
+            maxFlatStretchSec: sReport.metrics.maxBeatDurationSec,
+            bigMomentsPerSec: 0,
+            collisionCount: 0,
+            sfxCoveragePct: 100,
+          },
+          storyMetrics: sReport.metrics,
+          fixList: sReport.issues,
+        },
+      };
+    }
+    return {
+      target: t.name,
+      report: evaluateMotionCritic(t.manifest, {
+        telemetry,
+        visionTelemetry,
+        knownSfxAssets: knownSfx,
+        profile,
+        enforceNoOrange: allowOrange ? false : undefined,
+      }),
+    };
+  });
 
   if (asJson) {
     if (manifestArg || telemetryArg || visionArg || profileArg) {

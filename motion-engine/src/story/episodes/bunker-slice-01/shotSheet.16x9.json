@@ -1,0 +1,253 @@
+{
+  "schemaVersion": "2.0.0",
+  "meta": {
+    "projectId": "bunker-slice-01-16x9",
+    "title": "Bunker Rules — Sector 04 (16:9 Proof Slice)",
+    "storyMode": "series",
+    "seriesId": "bunker-rules",
+    "format": "longform-16x9",
+    "aspectRatio": "16:9",
+    "fps": 30,
+    "durationFrames": 450
+  },
+  "inputs": {
+    "ambientBedPath": "sfx/ambient-pulse-bed.wav",
+    "ambientBedVolume": 0.07
+  },
+  "palette": {
+    "bg": "#0B0F12",
+    "bgDeep": "#050709",
+    "mid": "#1B242B",
+    "fg": "#10161B",
+    "primary": "#38BDF8",
+    "secondary": "#94A3B8",
+    "danger": "#EF4444",
+    "alert": "#F59E0B",
+    "text": "#E5E7EB",
+    "textMuted": "#94A3B8"
+  },
+  "captions": {
+    "enabled": true,
+    "style": "studio-clean",
+    "maxWordsPerBeat": 4
+  },
+  "hudSkin": "bunker-hud",
+  "hudInit": {
+    "sector": "SECTOR 04",
+    "power": "82%",
+    "oxygen": "96%",
+    "alert": "NOMINAL",
+    "rule": "RULE 01: WATCH THE LAMP"
+  },
+  "localAssets": [],
+  "beats": [
+    {
+      "id": "beat-1-establishing",
+      "title": "Wide Bunker Establishing Shot",
+      "startFrame": 0,
+      "endFrame": 135,
+      "sceneComponentId": "bunker-rules/corridor-bg",
+      "sceneProps": { "doorLabel": "SECTOR 04" },
+      "actors": [
+        {
+          "id": "survivor-main",
+          "componentId": "bunker-rules/survivor-silhouette",
+          "x": 0.5,
+          "y": 0.85,
+          "scale": 0.92,
+          "flipX": false,
+          "pose": "idle",
+          "gaze": "up",
+          "opacity": 1
+        }
+      ],
+      "props": [
+        {
+          "id": "rule-sign-left",
+          "componentId": "bunker-rules/wall-panel",
+          "layer": "mid",
+          "x": 0.24,
+          "y": 0.48,
+          "width": 0.14,
+          "height": 0.11,
+          "opacity": 0.92,
+          "props": { "label": "RULE 01", "sub": "CHECK LAMP" }
+        },
+        {
+          "id": "beacon-top-right",
+          "componentId": "bunker-rules/hazard-beacon",
+          "layer": "fg",
+          "x": 0.78,
+          "y": 0.34,
+          "width": 0.055,
+          "height": 0.095,
+          "opacity": 0.9
+        }
+      ],
+      "weather": { "kind": "dust", "intensity": 0.52 },
+      "lighting": {
+        "mood": "cold-fluorescent",
+        "cones": [
+          { "x": 0.5, "y": 0.03, "width": 0.52, "height": 0.82, "opacity": 0.22, "flicker": true }
+        ],
+        "cctv": true,
+        "scanlineOpacity": 0.1,
+        "vignette": 0.66,
+        "grainOpacity": 0.06,
+        "flickerIntensity": 0.18
+      },
+      "camera": { "motion": "dolly-in", "intensity": 0.85, "shakeIntensity": 0 },
+      "transitionIn": "fade-in",
+      "sfxCues": [{ "frameOffset": 0, "assetId": "riser-swoosh", "volume": 0.65 }],
+      "events": []
+    },
+    {
+      "id": "beat-2-amber-warning",
+      "title": "Amber Lamp Tension Hold (5.0s)",
+      "startFrame": 135,
+      "endFrame": 285,
+      "sceneComponentId": "bunker-rules/corridor-bg",
+      "sceneProps": { "doorLabel": "SECTOR 04" },
+      "actors": [
+        {
+          "id": "survivor-main",
+          "componentId": "bunker-rules/survivor-silhouette",
+          "x": 0.5,
+          "y": 0.85,
+          "scale": 0.98,
+          "flipX": false,
+          "pose": "alert",
+          "gaze": "up",
+          "opacity": 1
+        }
+      ],
+      "props": [
+        {
+          "id": "rule-sign-left",
+          "componentId": "bunker-rules/wall-panel",
+          "layer": "mid",
+          "x": 0.24,
+          "y": 0.48,
+          "width": 0.14,
+          "height": 0.11,
+          "opacity": 0.95,
+          "props": { "label": "AMBER", "sub": "HOLD BREATH" }
+        },
+        {
+          "id": "beacon-top-right",
+          "componentId": "bunker-rules/hazard-beacon",
+          "layer": "fg",
+          "x": 0.78,
+          "y": 0.34,
+          "width": 0.055,
+          "height": 0.095,
+          "opacity": 1
+        }
+      ],
+      "weather": { "kind": "dust", "intensity": 0.7, "color": "#FDE68A" },
+      "lighting": {
+        "mood": "amber-alert",
+        "cones": [
+          { "x": 0.5, "y": 0.03, "width": 0.58, "height": 0.86, "color": "#F59E0B", "opacity": 0.3, "flicker": true }
+        ],
+        "cctv": true,
+        "scanlineOpacity": 0.12,
+        "vignette": 0.72,
+        "grainOpacity": 0.07,
+        "flickerIntensity": 0.42
+      },
+      "camera": { "motion": "slow-push", "intensity": 0.95, "shakeIntensity": 0 },
+      "transitionIn": "blackout-dip",
+      "hudPatch": {
+        "power": "41%",
+        "alert": "AMBER ALERT",
+        "rule": "RULE 01: DO NOT BREATHE"
+      },
+      "sfxCues": [],
+      "events": [
+        {
+          "id": "amber-hit-sfx",
+          "trigger": "word:amber#1",
+          "action": "sfx",
+          "payload": { "assetId": "impact-sub", "volume": 0.9 }
+        },
+        {
+          "id": "amber-freeze-pose",
+          "trigger": "word:breathe#1",
+          "action": "actor-pose",
+          "payload": { "actorId": "survivor-main", "pose": "freeze" }
+        }
+      ]
+    },
+    {
+      "id": "beat-3-red-lockdown",
+      "title": "Red Emergency Lockdown (5.5s)",
+      "startFrame": 285,
+      "endFrame": 450,
+      "sceneComponentId": "bunker-rules/corridor-bg",
+      "sceneProps": { "doorLabel": "SEALED" },
+      "actors": [
+        {
+          "id": "survivor-main",
+          "componentId": "bunker-rules/survivor-silhouette",
+          "x": 0.5,
+          "y": 0.85,
+          "scale": 1.04,
+          "flipX": false,
+          "pose": "freeze",
+          "gaze": "center",
+          "opacity": 1
+        }
+      ],
+      "props": [
+        {
+          "id": "beacon-top-right",
+          "componentId": "bunker-rules/hazard-beacon",
+          "layer": "fg",
+          "x": 0.78,
+          "y": 0.34,
+          "width": 0.06,
+          "height": 0.1,
+          "opacity": 1
+        }
+      ],
+      "weather": { "kind": "fog", "intensity": 0.56, "color": "rgba(239, 68, 68, 0.22)" },
+      "lighting": {
+        "mood": "red-emergency",
+        "cones": [
+          { "x": 0.5, "y": 0.03, "width": 0.64, "height": 0.88, "color": "#EF4444", "opacity": 0.34, "flicker": true }
+        ],
+        "cctv": true,
+        "scanlineOpacity": 0.14,
+        "vignette": 0.76,
+        "grainOpacity": 0.075,
+        "flickerIntensity": 0.55,
+        "blackoutAt": "word:stops#1",
+        "blackoutDurationFrames": 8
+      },
+      "camera": { "motion": "handheld", "intensity": 0.9, "shakeIntensity": 0.2 },
+      "transitionIn": "hard-cut",
+      "hudPatch": {
+        "power": "14%",
+        "oxygen": "81%",
+        "alert": "LOCKDOWN",
+        "rule": "RULE 02: WAIT FOR SILENCE"
+      },
+      "sfxCues": [{ "frameOffset": 0, "assetId": "whip-whoosh", "volume": 0.82 }],
+      "events": [
+        {
+          "id": "red-shake",
+          "trigger": "word:red#1",
+          "action": "camera-shake",
+          "payload": { "intensity": 0.8, "durationFrames": 18 }
+        },
+        {
+          "id": "red-hud-run",
+          "trigger": "word:run#1",
+          "action": "hud-patch",
+          "payload": { "rule": "RUN → SURFACE EXIT", "power": "06%" }
+        }
+      ]
+    }
+  ]
+}

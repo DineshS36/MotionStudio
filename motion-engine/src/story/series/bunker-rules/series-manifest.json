@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0.0",
+  "seriesId": "bunker-rules",
+  "title": "Bunker Rules",
+  "description": "Atmospheric 2.5D survival rules anthology set inside concrete Sector 04 corridors under failing sodium lighting.",
+  "palette": {
+    "bg": "#0B0F12",
+    "bgDeep": "#050709",
+    "mid": "#1B242B",
+    "fg": "#10161B",
+    "primary": "#38BDF8",
+    "secondary": "#94A3B8",
+    "danger": "#EF4444",
+    "alert": "#F59E0B",
+    "text": "#E5E7EB",
+    "textMuted": "#94A3B8"
+  },
+  "hudSkin": "bunker-hud",
+  "defaultAmbientBed": "sfx/ambient-pulse-bed.wav",
+  "lockedComponents": {
+    "scenes": ["bunker-rules/corridor-bg"],
+    "actors": ["bunker-rules/survivor-silhouette"],
+    "props": ["bunker-rules/wall-panel", "bunker-rules/hazard-beacon"]
+  },
+  "worlds": [
+    {
+      "id": "corridor-sector-4",
+      "label": "Sector 04 Concrete Corridor",
+      "sceneComponentId": "bunker-rules/corridor-bg"
+    }
+  ],
+  "cast": [
+    {
+      "id": "survivor-01",
+      "name": "Unnamed Resident",
+      "actorComponentId": "bunker-rules/survivor-silhouette"
+    }
+  ]
+}

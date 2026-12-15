@@ -849,6 +849,11 @@ function inferCompositionId(manifestPath, explicitCompId) {
   if (manifestPath && fs.existsSync(manifestPath)) {
     try {
       const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      if (Array.isArray(m?.beats)) {
+        return m?.meta?.aspectRatio === "16:9"
+          ? "MotionStory-16x9"
+          : "MotionStory-9x16";
+      }
       if (m?.meta?.aspectRatio === "16:9") return "MotionStudioV2-16x9";
     } catch {
       // Fall back to 9x16

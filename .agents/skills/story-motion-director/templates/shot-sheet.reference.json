@@ -1,0 +1,180 @@
+{
+  "schemaVersion": "2.0.0",
+  "meta": {
+    "projectId": "example-episode-01",
+    "title": "Schema Reference ShotSheet",
+    "storyMode": "series",
+    "seriesId": "bunker-rules",
+    "format": "shorts-9x16",
+    "aspectRatio": "9:16",
+    "fps": 30,
+    "durationFrames": 180
+  },
+  "inputs": {
+    "telemetryPath": "ingest/example-episode-01/studio_telemetry.json",
+    "voicePath": "ingest/example-episode-01/master_voice.wav",
+    "ambientBedPath": "sfx/ambient-pulse-bed.wav",
+    "ambientBedVolume": 0.07,
+    "musicVolume": 0.08
+  },
+  "palette": {
+    "bg": "#0B0F12",
+    "bgDeep": "#050709",
+    "mid": "#1B242B",
+    "fg": "#10161B",
+    "primary": "#38BDF8",
+    "secondary": "#94A3B8",
+    "danger": "#EF4444",
+    "alert": "#F59E0B",
+    "text": "#E5E7EB",
+    "textMuted": "#94A3B8"
+  },
+  "captions": {
+    "enabled": true,
+    "style": "studio-clean",
+    "maxWordsPerBeat": 4
+  },
+  "hudSkin": "bunker-hud",
+  "hudInit": {
+    "sector": "SECTOR 04",
+    "power": "82%",
+    "oxygen": "96%",
+    "alert": "NOMINAL",
+    "rule": "RULE 01: WATCH THE LAMP"
+  },
+  "localAssets": [],
+  "beats": [
+    {
+      "id": "beat-01-hook",
+      "title": "Hook Beat",
+      "startFrame": 0,
+      "endFrame": 90,
+      "sceneComponentId": "bunker-rules/corridor-bg",
+      "sceneProps": { "doorLabel": "SECTOR 04" },
+      "actors": [
+        {
+          "id": "survivor-main",
+          "componentId": "bunker-rules/survivor-silhouette",
+          "x": 0.5,
+          "y": 0.67,
+          "scale": 1.05,
+          "flipX": false,
+          "pose": "idle",
+          "gaze": "up",
+          "opacity": 1
+        }
+      ],
+      "props": [
+        {
+          "id": "panel-left",
+          "componentId": "bunker-rules/wall-panel",
+          "layer": "mid",
+          "x": 0.22,
+          "y": 0.42,
+          "width": 0.22,
+          "height": 0.065,
+          "opacity": 0.92,
+          "props": { "label": "RULE 01", "sub": "CHECK LAMP" }
+        }
+      ],
+      "weather": { "kind": "dust", "intensity": 0.5 },
+      "lighting": {
+        "mood": "cold-fluorescent",
+        "cones": [
+          { "x": 0.5, "y": 0.04, "width": 0.88, "height": 0.72, "opacity": 0.24, "flicker": true }
+        ],
+        "cctv": true,
+        "scanlineOpacity": 0.12,
+        "vignette": 0.68,
+        "grainOpacity": 0.065,
+        "flickerIntensity": 0.18,
+        "blackoutDurationFrames": 10
+      },
+      "camera": { "motion": "dolly-in", "intensity": 0.9, "shakeIntensity": 0 },
+      "transitionIn": "fade-in",
+      "captionOverride": { "showCaptions": true },
+      "sfxCues": [{ "frameOffset": 0, "assetId": "riser-swoosh", "volume": 0.65 }],
+      "events": [
+        {
+          "id": "flicker-cue",
+          "trigger": 45,
+          "action": "light-flicker",
+          "payload": { "intensity": 0.75, "durationFrames": 12 }
+        }
+      ]
+    },
+    {
+      "id": "beat-02-escalation",
+      "title": "Blackout Transition + HUD Patch",
+      "startFrame": 90,
+      "endFrame": 180,
+      "sceneComponentId": "bunker-rules/corridor-bg",
+      "sceneProps": { "doorLabel": "SEALED" },
+      "actors": [
+        {
+          "id": "survivor-main",
+          "componentId": "bunker-rules/survivor-silhouette",
+          "x": 0.5,
+          "y": 0.67,
+          "scale": 1.12,
+          "flipX": false,
+          "pose": "freeze",
+          "gaze": "center",
+          "opacity": 1
+        }
+      ],
+      "props": [
+        {
+          "id": "beacon-right",
+          "componentId": "bunker-rules/hazard-beacon",
+          "layer": "fg",
+          "x": 0.82,
+          "y": 0.34,
+          "width": 0.09,
+          "height": 0.055,
+          "opacity": 1
+        }
+      ],
+      "weather": { "kind": "fog", "intensity": 0.52, "color": "rgba(245, 158, 11, 0.2)" },
+      "lighting": {
+        "mood": "amber-alert",
+        "cones": [
+          { "x": 0.5, "y": 0.05, "width": 0.94, "height": 0.76, "color": "#F59E0B", "opacity": 0.3, "flicker": true }
+        ],
+        "cctv": true,
+        "scanlineOpacity": 0.14,
+        "vignette": 0.74,
+        "grainOpacity": 0.07,
+        "flickerIntensity": 0.4,
+        "blackoutAt": 60,
+        "blackoutDurationFrames": 8
+      },
+      "camera": { "motion": "slow-push", "intensity": 1.0, "shakeIntensity": 0 },
+      "transitionIn": "blackout-dip",
+      "blackoutFrames": 8,
+      "captionOverride": { "showCaptions": false },
+      "hudPatch": {
+        "power": "41%",
+        "alert": "AMBER ALERT",
+        "rule": "RULE 01: DO NOT BREATHE"
+      },
+      "callout": {
+        "eyebrow": "SECTOR 04",
+        "title": "HOLD POSITION",
+        "body": "Wait until the corridor hum stops.",
+        "tone": "warning",
+        "align": "left",
+        "position": "top"
+      },
+      "sfxCues": [{ "frameOffset": 0, "assetId": "impact-sub", "volume": 0.85 }],
+      "events": [
+        {
+          "id": "shake-cue",
+          "trigger": "word:amber#1",
+          "action": "camera-shake",
+          "payload": { "intensity": 0.7, "durationFrames": 16 }
+        }
+      ]
+    }
+  ]
+}

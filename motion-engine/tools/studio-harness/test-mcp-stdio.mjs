@@ -130,6 +130,20 @@ async function runSmokeTest() {
     assert.strictEqual(validateJson.passed, true);
     assert.strictEqual(validateJson.score, 100);
 
+    const storyValidateResp = await callRpc("tools/call", {
+      name: "ms_validate",
+      arguments: {
+        engine: "story",
+        manifest_path: "src/story/episodes/bunker-slice-01/shotSheet.9x16.json",
+        telemetry_path: "src/story/episodes/bunker-slice-01/mockTelemetry.json",
+      },
+    });
+    assert.notStrictEqual(storyValidateResp.result.isError, true);
+    const storyValidateJson = JSON.parse(storyValidateResp.result.content[0].text);
+    assert.strictEqual(storyValidateJson.engine, "story");
+    assert.strictEqual(storyValidateJson.passed, true);
+    assert.strictEqual(storyValidateJson.score, 100);
+
     console.log(
       JSON.stringify(
         {
@@ -139,6 +153,7 @@ async function runSmokeTest() {
           checkedSlug: slug,
           statusStages: statusJson.stages,
           validateScore: validateJson.score,
+          storyValidateScore: storyValidateJson.score,
         },
         null,
         2

@@ -38,7 +38,9 @@
     "pipeline:ingest": "..\\pipeline\\.venv\\Scripts\\python.exe ..\\pipeline\\ingest.py",
     "pipeline:test": "..\\pipeline\\.venv\\Scripts\\python.exe -m pytest ..\\pipeline\\tests\\test_pipeline.py -v",
     "v2:critic": "node tools/v2/ts-exec.mjs tools/v2/run-critic.ts",
-    "v2:test": "node tools/v2/ts-exec.mjs src/v2/critic/motionCritic.test.ts"
+    "v2:test": "node tools/v2/ts-exec.mjs src/v2/critic/motionCritic.test.ts",
+    "story:test": "node tools/v2/ts-exec.mjs src/story/validator/storyValidator.test.ts",
+    "story:validate": "node tools/v2/ts-exec.mjs tools/v2/run-critic.ts --profile story"
   },
   "allowScripts": {
     "esbuild": false

@@ -23,6 +23,11 @@ function transpileTree(srcDir) {
     const full = path.join(srcDir, entry.name);
     if (entry.isDirectory()) {
       transpileTree(full);
+    } else if (entry.name.endsWith(".json")) {
+      const rel = path.relative(ENGINE_ROOT, full);
+      const dest = path.join(tmpDir, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(full, dest);
     } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
       const rel = path.relative(ENGINE_ROOT, full);
       const sourceText = fs.readFileSync(full, "utf8");
@@ -47,6 +52,7 @@ try {
   transpileTree(path.join(ENGINE_ROOT, "src", "studio"));
   transpileTree(path.join(ENGINE_ROOT, "src", "pipeline"));
   transpileTree(path.join(ENGINE_ROOT, "src", "v2"));
+  transpileTree(path.join(ENGINE_ROOT, "src", "story"));
   transpileTree(path.join(ENGINE_ROOT, "tools", "v2"));
 
   const compiledEntry = path.join(
